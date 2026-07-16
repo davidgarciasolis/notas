@@ -45,7 +45,7 @@ const state = {
   creatingNote: false,
   savingByNote: new Map(),
   saveTimers: new Map(),
-  deletedNoteIds: new Set(),
+  removedNoteIds: new Set(),
   searchTimer: null,
   notesLoadToken: 0,
   selectionToken: 0,
@@ -91,7 +91,7 @@ function clearSession() {
   state.refreshToken = null;
   state.tokenExpiresAt = 0;
   state.notesLoadToken += 1;
-  state.deletedNoteIds.clear();
+  state.removedNoteIds.clear();
   state.currentNote = null;
   localStorage.removeItem(STORAGE_KEY);
   if (state.refreshTimer) {
@@ -229,10 +229,11 @@ function displayNoteTitle(note) {
 
 function buildNotesQuery({ page = 1, search = '' } = {}) {
   const query = new URLSearchParams({
-    fields: 'id,titulo,date_updated',
+    fields: 'id,titulo,date_updated,eliminada',
     sort: '-date_updated,-date_created',
     limit: String(MAX_PAGE_SIZE),
-    page: String(page)
+    page: String(page),
+    'filter[eliminada][_eq]': 'false'
   });
 
   const normalizedSearch = search.trim();
@@ -246,7 +247,9 @@ function buildNotesQuery({ page = 1, search = '' } = {}) {
 
 async function fetchNotesPage({ page = 1, search = '' } = {}) {
   const response = await apiRequest(`/items/${COLLECTION}?${buildNotesQuery({ page, search }).toString()}`);
-  return Array.isArray(response?.data) ? response.data.map(normalizeNote) : [];
+  return Array.isArray(response?.data)
+    ? response.data.map(normalizeNote).filter((note) => note?.eliminada !== true)
+    : [];
 }
 
 async function fetchAllNotes({ search = '' } = {}) {
@@ -265,7 +268,8 @@ async function fetchAllNotes({ search = '' } = {}) {
 
 async function fetchNoteById(noteId) {
   const query = new URLSearchParams({
-    fields: 'id,titulo,nota,date_created,date_updated'
+    fields: 'id,titulo,nota,date_created,date_updated,eliminada',
+    'filter[eliminada][_eq]': 'false'
   });
   const response = await apiRequest(`/items/${COLLECTION}/${noteId}?${query.toString()}`);
   return normalizeNote(response?.data || response);
@@ -315,7 +319,7 @@ async function loadNotesList({ selectFirst = false } = {}) {
   }
 }
 
-function updateNotesAfterDelete(noteId) {
+function updateNotesAfterRemoval(noteId) {
   state.notes = state.notes.filter((item) => item.id !== noteId);
   if (state.currentNote?.id === noteId) {
     state.currentNote = null;
@@ -624,7 +628,7 @@ async function persistNote(noteId, content) {
       return;
     }
 
-    if (state.deletedNoteIds.has(noteId)) {
+    if (state.removedNoteIds.has(noteId)) {
       return;
     }
 
@@ -722,20 +726,21 @@ async function deleteSelectedNote() {
   if (!note) return;
 
   const label = displayNoteTitle(note);
-  const confirmed = confirm(`¿Borrar la nota "${label}"? Esta acción no se puede deshacer.`);
+  const confirmed = confirm(`¿Eliminar la nota "${label}"? Dejará de aparecer en la aplicación.`);
   if (!confirmed) return;
 
   const noteId = note.id;
-  setStatus('Borrando...', 'neutral');
-  state.deletedNoteIds.add(noteId);
+  setStatus('Eliminando nota...', 'neutral');
+  state.removedNoteIds.add(noteId);
   removePendingSave(noteId);
 
   try {
     await apiRequest(`/items/${COLLECTION}/${noteId}`, {
-      method: 'DELETE'
+      method: 'PATCH',
+      body: JSON.stringify({ eliminada: true })
     });
 
-    updateNotesAfterDelete(noteId);
+    updateNotesAfterRemoval(noteId);
     const remaining = sortedNoteSummaries();
 
     if (remaining.length) {
@@ -744,19 +749,19 @@ async function deleteSelectedNote() {
       state.draft = '';
       state.lastSavedDraft = '';
       await selectNote(next.id, { focus: false, skipStatus: true });
-      setStatus('Nota borrada', 'success');
+      setStatus('Nota eliminada', 'success');
     } else {
       state.selectedId = null;
       state.draft = '';
       state.lastSavedDraft = '';
       els.editor.value = '';
-      setStatus('Nota borrada', 'success');
+      setStatus('Nota eliminada', 'success');
       render();
     }
   } catch (error) {
     console.error(error);
-    state.deletedNoteIds.delete(noteId);
-    setStatus('No se pudo borrar', 'error');
+    state.removedNoteIds.delete(noteId);
+    setStatus('No se pudo eliminar', 'error');
     alert(error.message);
   }
 }
