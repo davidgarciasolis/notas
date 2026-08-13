@@ -1,7 +1,9 @@
 const API_BASE = 'https://api.mueblesavenida.com';
 const COLLECTION = 'notas';
 const STORAGE_KEY = 'notas.directus.session';
-const SAVE_DEBOUNCE_MS = 650;
+// Espera antes de persistir una edición. Da tiempo a corregir o deshacer
+// cambios accidentales sin alterar la fecha de modificación de la nota.
+const SAVE_DEBOUNCE_MS = 3000;
 const SEARCH_DEBOUNCE_MS = 350;
 const MAX_TITLE_LENGTH = 80;
 const RETRY_DELAY_MS = 5000;
@@ -540,11 +542,15 @@ async function refreshSession() {
   scheduleRefresh();
 }
 
-function removePendingSave(noteId) {
+function cancelQueuedSave(noteId) {
   if (state.saveTimers.has(noteId)) {
     clearTimeout(state.saveTimers.get(noteId));
     state.saveTimers.delete(noteId);
   }
+}
+
+function removePendingSave(noteId) {
+  cancelQueuedSave(noteId);
   state.savingByNote.delete(noteId);
 }
 
@@ -638,13 +644,20 @@ async function persistNote(noteId, content) {
     if (state.selectedId === noteId) {
       state.lastSavedDraft = content;
       renderEditor();
+
+      // El usuario pudo seguir editando (o deshacer) mientras la petición
+      // estaba en curso. Conservamos su borrador y programamos su guardado.
+      if (state.draft !== content) {
+        setStatus('Cambios pendientes', 'neutral');
+        queueSave(noteId, state.draft);
+      }
     }
     if (state.searchQuery.trim()) {
       await loadNotesList();
     } else {
       renderNotesList();
     }
-    if (state.selectedId === noteId) {
+    if (state.selectedId === noteId && state.draft === content) {
       setStatus('Guardado', 'success');
     }
   } catch (error) {
@@ -770,6 +783,16 @@ function handleEditorInput() {
   if (!state.selectedId) return;
   state.draft = els.editor.value;
   syncSelectedNotePreview();
+
+  // Si se ha deshecho una edición y el texto vuelve exactamente a la versión
+  // guardada, no hay nada que enviar. Esto también cancela el autoguardado
+  // que hubiera quedado programado para el cambio accidental.
+  if (state.draft === state.lastSavedDraft) {
+    cancelQueuedSave(state.selectedId);
+    setStatus('Sin cambios', 'neutral');
+    return;
+  }
+
   setStatus('Cambios pendientes', 'neutral');
   queueSave(state.selectedId, state.draft);
 }
