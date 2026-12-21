@@ -46,6 +46,7 @@ const state = {
   creatingNote: false,
   savingByNote: new Map(),
   saveTimers: new Map(),
+  originalSnapshots: new Map(),
   removedNoteIds: new Set(),
   searchTimer: null,
   notesLoadToken: 0,
@@ -90,6 +91,7 @@ function clearSession() {
   state.tokenExpiresAt = 0;
   state.notesLoadToken += 1;
   state.removedNoteIds.clear();
+  state.originalSnapshots.clear();
   state.currentNote = null;
   localStorage.removeItem(STORAGE_KEY);
   if (state.searchTimer) {
@@ -139,23 +141,31 @@ function parseExpiresAt(expiresAt) {
   return Number.isFinite(time) ? time : 0;
 }
 
+function nowSqlDateTime() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function parseDateValue(raw) {
+  if (!raw) return null;
+  const normalized = typeof raw === 'string' ? raw.replace(' ', 'T') : raw;
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function effectiveDate(note) {
-  const raw = note.date_updated || note.date_created;
-  const time = raw ? new Date(raw).getTime() : 0;
-  return Number.isFinite(time) ? time : 0;
+  const date = parseDateValue(note.date_updated || note.date_created);
+  return date ? date.getTime() : 0;
 }
 
 function formatDate(value) {
-  if (!value) return 'Sin fecha';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Sin fecha';
+  const date = parseDateValue(value);
+  if (!date) return 'Sin fecha';
   return editorDateFormatter.format(date);
 }
 
 function formatListDate(value) {
-  if (!value) return 'Sin fecha';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Sin fecha';
+  const date = parseDateValue(value);
+  if (!date) return 'Sin fecha';
   return noteListDateFormatter.format(date);
 }
 
@@ -515,9 +525,15 @@ async function createNote() {
   setStatus('Creando nota...', 'neutral');
 
   try {
+    const now = nowSqlDateTime();
     const response = await apiRequest(`/items/${COLLECTION}`, {
       method: 'POST',
-      body: JSON.stringify({ nota: '', titulo: storedNoteTitleFromBody('Sin contenido') })
+      body: JSON.stringify({
+        nota: '',
+        titulo: storedNoteTitleFromBody('Sin contenido'),
+        date_created: now,
+        date_updated: now
+      })
     });
 
     const note = normalizeNote(response.data);
@@ -580,9 +596,21 @@ async function persistNote(noteId, content) {
   }
 
   try {
+    const original = state.originalSnapshots.get(noteId);
+    const revertedToOriginal =
+      Boolean(original) &&
+      content === original.nota &&
+      nextTitle === original.titulo &&
+      Boolean(original.date_updated);
+    const nextDateUpdated = revertedToOriginal ? original.date_updated : nowSqlDateTime();
+
     const response = await apiRequest(`/items/${COLLECTION}/${noteId}`, {
       method: 'PATCH',
-      body: JSON.stringify({ nota: content, titulo: nextTitle })
+      body: JSON.stringify({
+        nota: content,
+        titulo: nextTitle,
+        date_updated: nextDateUpdated
+      })
     });
 
     if (state.savingByNote.get(noteId) !== currentGeneration) {
@@ -678,6 +706,13 @@ async function selectNote(id, options = {}) {
 
   state.selectedId = id;
   state.currentNote = note;
+  if (!state.originalSnapshots.has(id)) {
+    state.originalSnapshots.set(id, {
+      nota: note.nota || '',
+      titulo: storedNoteTitleFromBody(note.nota || ''),
+      date_updated: note.date_updated || null
+    });
+  }
   state.draft = note.nota || '';
   state.lastSavedDraft = state.draft;
   els.editor.value = state.draft;
@@ -700,6 +735,7 @@ async function deleteSelectedNote() {
   const noteId = note.id;
   setStatus('Eliminando nota...', 'neutral');
   state.removedNoteIds.add(noteId);
+  state.originalSnapshots.delete(noteId);
   removePendingSave(noteId);
 
   try {
