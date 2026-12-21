@@ -1,6 +1,6 @@
-const API_BASE = 'https://api.mueblesavenida.com';
+const API_BASE = 'https://api3.mueblesavenida.com';
 const COLLECTION = 'notas';
-const STORAGE_KEY = 'notas.directus.session';
+const STORAGE_KEY = 'notas.api.session';
 // Espera antes de persistir una edición. Da tiempo a corregir o deshacer
 // cambios accidentales sin alterar la fecha de modificación de la nota.
 const SAVE_DEBOUNCE_MS = 3000;
@@ -13,7 +13,7 @@ const EDITOR_TAB = '\t';
 const els = {
   loginView: document.getElementById('login-view'),
   loginForm: document.getElementById('login-form'),
-  email: document.getElementById('email'),
+  usuario: document.getElementById('usuario'),
   password: document.getElementById('password'),
   loginError: document.getElementById('login-error'),
   appView: document.getElementById('app-view'),
@@ -33,8 +33,7 @@ const els = {
 };
 
 const state = {
-  accessToken: null,
-  refreshToken: null,
+  token: null,
   tokenExpiresAt: 0,
   notes: [],
   currentNote: null,
@@ -50,8 +49,7 @@ const state = {
   removedNoteIds: new Set(),
   searchTimer: null,
   notesLoadToken: 0,
-  selectionToken: 0,
-  refreshTimer: null
+  selectionToken: 0
 };
 
 const noteListDateFormatter = new Intl.DateTimeFormat('es-ES', {
@@ -69,8 +67,7 @@ function saveSession() {
   localStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({
-      accessToken: state.accessToken,
-      refreshToken: state.refreshToken,
+      token: state.token,
       tokenExpiresAt: state.tokenExpiresAt
     })
   );
@@ -81,7 +78,7 @@ function loadSession() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed?.refreshToken) return null;
+    if (!parsed?.token) return null;
     return parsed;
   } catch {
     return null;
@@ -89,17 +86,12 @@ function loadSession() {
 }
 
 function clearSession() {
-  state.accessToken = null;
-  state.refreshToken = null;
+  state.token = null;
   state.tokenExpiresAt = 0;
   state.notesLoadToken += 1;
   state.removedNoteIds.clear();
   state.currentNote = null;
   localStorage.removeItem(STORAGE_KEY);
-  if (state.refreshTimer) {
-    clearTimeout(state.refreshTimer);
-    state.refreshTimer = null;
-  }
   if (state.searchTimer) {
     clearTimeout(state.searchTimer);
     state.searchTimer = null;
@@ -140,37 +132,11 @@ function showApp() {
   els.appView.classList.add('revealed');
 }
 
-function tokenPayload(token) {
-  try {
-    const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    return JSON.parse(atob(padded));
-  } catch {
-    return null;
-  }
-}
-
-function updateTokenExpiry(accessToken, expiresMs) {
-  const payload = tokenPayload(accessToken);
-  if (payload?.exp) {
-    state.tokenExpiresAt = payload.exp * 1000;
-    return;
-  }
-  state.tokenExpiresAt = Date.now() + Number(expiresMs || 0);
-}
-
-function scheduleRefresh() {
-  if (state.refreshTimer) clearTimeout(state.refreshTimer);
-  if (!state.refreshToken || !state.tokenExpiresAt) return;
-
-  const delay = Math.max(10_000, state.tokenExpiresAt - Date.now() - 60_000);
-  state.refreshTimer = setTimeout(() => {
-    refreshSession().catch(() => {
-      clearSession();
-      renderAuthState();
-      setLoginError('La sesión expiró. Vuelve a entrar.');
-    });
-  }, delay);
+function parseExpiresAt(expiresAt) {
+  if (!expiresAt) return 0;
+  const normalized = String(expiresAt).replace(' ', 'T');
+  const time = new Date(normalized).getTime();
+  return Number.isFinite(time) ? time : 0;
 }
 
 function effectiveDate(note) {
@@ -214,8 +180,10 @@ function storedNoteTitleFromBody(value = '') {
 function normalizeNote(note) {
   if (!note) return null;
   const content = note.nota ?? '';
+  const eliminada = note.eliminada === true || note.eliminada === 1 || note.eliminada === '1';
   return {
     ...note,
+    eliminada,
     nota: content,
     titulo: (typeof note.titulo === 'string' && note.titulo.trim()) || noteTitleFromBody(content)
   };
@@ -269,12 +237,12 @@ async function fetchAllNotes({ search = '' } = {}) {
 }
 
 async function fetchNoteById(noteId) {
-  const query = new URLSearchParams({
-    fields: 'id,titulo,nota,date_created,date_updated,eliminada',
-    'filter[eliminada][_eq]': 'false'
-  });
-  const response = await apiRequest(`/items/${COLLECTION}/${noteId}?${query.toString()}`);
-  return normalizeNote(response?.data || response);
+  const response = await apiRequest(`/items/${COLLECTION}/${noteId}`);
+  const note = normalizeNote(response?.data || response);
+  if (note?.eliminada) {
+    throw new Error('La nota fue eliminada');
+  }
+  return note;
 }
 
 async function loadNotesList({ selectFirst = false } = {}) {
@@ -286,7 +254,7 @@ async function loadNotesList({ selectFirst = false } = {}) {
 
   try {
     const notes = search ? await fetchNotesPage({ page: 1, search }) : await fetchAllNotes();
-    if (!state.accessToken || !state.refreshToken) return;
+    if (!state.token) return;
     if (loadToken !== state.notesLoadToken) return;
 
     state.notes = notes;
@@ -455,7 +423,7 @@ function renderEditor() {
 }
 
 function renderAuthState() {
-  if (state.accessToken && state.refreshToken && !state.authLoading) {
+  if (state.token && !state.authLoading) {
     showApp();
   } else {
     showLogin();
@@ -467,13 +435,9 @@ function render() {
   renderEditor();
 }
 
-async function apiRequest(path, options = {}, retry = true) {
-  if (!state.accessToken && state.refreshToken) {
-    await refreshSession();
-  }
-
+async function apiRequest(path, options = {}) {
   const headers = new Headers(options.headers || {});
-  if (state.accessToken) headers.set('Authorization', `Bearer ${state.accessToken}`);
+  if (state.token) headers.set('Authorization', `Bearer ${state.token}`);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -483,9 +447,11 @@ async function apiRequest(path, options = {}, retry = true) {
     headers
   });
 
-  if (response.status === 401 && retry && state.refreshToken) {
-    await refreshSession();
-    return apiRequest(path, options, false);
+  if (response.status === 401) {
+    clearSession();
+    renderAuthState();
+    setLoginError('La sesión expiró. Vuelve a entrar.');
+    throw new Error('Sesión expirada');
   }
 
   const contentType = response.headers.get('content-type') || '';
@@ -502,11 +468,11 @@ async function apiRequest(path, options = {}, retry = true) {
   return payload;
 }
 
-async function login(email, password) {
+async function login(nombre, password) {
   const response = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, mode: 'json' })
+    body: JSON.stringify({ nombre, password })
   });
 
   const data = await response.json();
@@ -514,32 +480,21 @@ async function login(email, password) {
     throw new Error(data?.errors?.[0]?.message || 'No se pudo iniciar sesión');
   }
 
-  state.accessToken = data.data.access_token;
-  state.refreshToken = data.data.refresh_token;
-  updateTokenExpiry(state.accessToken, data.data.expires);
+  state.token = data.token;
+  state.tokenExpiresAt = parseExpiresAt(data.expires_at);
   saveSession();
-  scheduleRefresh();
 }
 
-async function refreshSession() {
-  if (!state.refreshToken) throw new Error('Sin refresh token');
-
-  const response = await fetch(`${API_BASE}/auth/refresh`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: state.refreshToken })
-  });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.errors?.[0]?.message || 'No se pudo renovar la sesión');
+async function logoutRemote(token) {
+  if (!token) return;
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  } catch {
+    // Ignorar error de red al cerrar sesión
   }
-
-  state.accessToken = data.data.access_token;
-  state.refreshToken = data.data.refresh_token || state.refreshToken;
-  updateTokenExpiry(state.accessToken, data.data.expires);
-  saveSession();
-  scheduleRefresh();
 }
 
 function cancelQueuedSave(noteId) {
@@ -718,7 +673,7 @@ async function selectNote(id, options = {}) {
   }
 
   const note = state.currentNote?.id === id ? state.currentNote : await fetchNoteById(id);
-  if (!state.accessToken || !state.refreshToken) return;
+  if (!state.token) return;
   if (token !== state.selectionToken) return;
 
   state.selectedId = id;
@@ -870,17 +825,17 @@ async function handleLoginSubmit(event) {
   event.preventDefault();
   setLoginError('');
   setAuthLoading(true);
-  const email = els.email.value.trim();
+  const usuario = els.usuario.value.trim();
   const password = els.password.value;
 
-  if (!email || !password) {
+  if (!usuario || !password) {
     setAuthLoading(false);
-    setLoginError('Rellena el email y la contraseña.');
+    setLoginError('Rellena el usuario y la contraseña.');
     return;
   }
 
   try {
-    await login(email, password);
+    await login(usuario, password);
   } catch (error) {
     console.error(error);
     clearSession();
@@ -921,7 +876,9 @@ function wireEvents() {
   els.emptyNewNote.addEventListener('click', createNote);
   els.deleteNote.addEventListener('click', deleteSelectedNote);
   els.logout.addEventListener('click', () => {
+    const token = state.token;
     clearSession();
+    logoutRemote(token);
     state.authLoading = false;
     state.notes = [];
     state.currentNote = null;
@@ -943,19 +900,19 @@ async function bootstrap() {
   render();
 
   const stored = loadSession();
-  if (!stored) {
+  if (!stored || (stored.tokenExpiresAt && Date.now() >= stored.tokenExpiresAt)) {
+    if (stored) clearSession();
     showLogin();
     return;
   }
 
   setAuthLoading(true);
-  state.accessToken = stored.accessToken;
-  state.refreshToken = stored.refreshToken;
+  state.token = stored.token;
   state.tokenExpiresAt = stored.tokenExpiresAt || 0;
   renderAuthState();
 
   try {
-    await refreshSession();
+    await apiRequest('/auth/me');
   } catch (error) {
     console.error(error);
     clearSession();
