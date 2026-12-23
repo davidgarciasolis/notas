@@ -7,43 +7,130 @@
       name="description"
       content="Aplicación web de notas con inicio de sesión, búsqueda, guardado automático y edición rápida."
     />
-    <meta name="theme-color" content="#f2efe8" />
+    <meta name="theme-color" content="#f4f1ea" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231a5c63'/%3E%3Cpath d='M21 44V20h5.4l11.2 15.2V20H43v24h-5.2L26.4 28.6V44H21z' fill='%23fdfcf9'/%3E%3C/svg%3E"
+    />
     <title>Notas</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main class="shell">
       <section class="login-panel" id="login-view">
-        <div class="brand-mark">N</div>
-        <h1>Notas</h1>
+        <div class="login-card">
+          <div class="login-brand">
+            <div class="brand-mark" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="13" y2="17" />
+              </svg>
+            </div>
+            <div>
+              <h1>Notas</h1>
+              <p class="lede">Accede a tu espacio privado con tus credenciales.</p>
+            </div>
+          </div>
 
-        <form id="login-form" class="login-form">
-          <label>
-            <span>Usuario</span>
-            <input id="usuario" name="usuario" type="text" autocomplete="username" placeholder="Tu usuario" required />
-          </label>
-          <label>
-            <span>Contraseña</span>
-            <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Tu contraseña" required />
-          </label>
-          <button type="submit" class="primary">Entrar</button>
-          <p class="form-error" id="login-error" aria-live="polite"></p>
-        </form>
+          <form id="login-form" class="login-form">
+            <label class="field">
+              <span class="field-label">Usuario</span>
+              <span class="input-wrap">
+                <svg class="input-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+                <input
+                  id="usuario"
+                  name="usuario"
+                  type="text"
+                  autocomplete="username"
+                  placeholder="Tu usuario"
+                  required
+                />
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Contraseña</span>
+              <span class="input-wrap input-wrap--password">
+                <svg class="input-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <input
+                  id="password"
+                  name="password"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="Tu contraseña"
+                  required
+                />
+                <button
+                  type="button"
+                  class="icon-toggle"
+                  id="toggle-password"
+                  aria-label="Mostrar contraseña"
+                  aria-pressed="false"
+                >
+                  <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                  <svg class="icon-eye-off hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+              </span>
+            </label>
+
+            <button type="submit" class="primary login-submit">
+              <span>Entrar</span>
+            </button>
+            <p class="form-error" id="login-error" aria-live="polite"></p>
+          </form>
+
+          <p class="login-footnote">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            Sincronización automática mediante tu API
+          </p>
+        </div>
       </section>
 
       <section class="workspace hidden" id="app-view">
         <aside class="sidebar">
           <div class="sidebar-top">
-            <div>
-              <h2>Notas</h2>
-              <p class="muted" id="notes-count">0 notas</p>
+            <div class="sidebar-brand">
+              <div class="brand-mark brand-mark--sm" aria-hidden="true">N</div>
+              <div>
+                <h2>Notas</h2>
+                <p class="muted" id="notes-count">0 notas</p>
+              </div>
             </div>
-            <button class="primary" id="new-note" type="button">Nueva</button>
+            <button class="primary btn-new" id="new-note" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>Nueva</span>
+            </button>
           </div>
 
           <label class="search">
             <span class="sr-only">Buscar en notas</span>
-            <input id="search" type="search" placeholder="Buscar palabras en todas las notas" />
+            <span class="search-wrap">
+              <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="search" type="search" placeholder="Buscar en todas las notas..." />
+            </span>
           </label>
 
           <div class="note-list" id="note-list" aria-label="Listado de notas"></div>
@@ -51,28 +138,58 @@
 
         <section class="editor-pane">
           <header class="editor-header">
-            <div>
+            <div class="editor-heading">
               <h2 id="note-title">Selecciona una nota</h2>
               <p class="muted" id="note-meta">Inicia sesión para empezar</p>
             </div>
             <div class="header-actions">
-              <span class="primary status-pill" id="save-status">Sin cambios</span>
-              <button class="primary" id="delete-note" type="button">Eliminar</button>
-              <button class="primary" id="logout" type="button">Salir</button>
+              <span class="status-pill" id="save-status" data-tone="neutral">Sin cambios</span>
+              <button class="btn-danger" id="delete-note" type="button" title="Eliminar nota">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6" />
+                  <path d="M14 11v6" />
+                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                </svg>
+                <span>Eliminar</span>
+              </button>
+              <button class="btn-secondary" id="logout" type="button" title="Cerrar sesión">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <polyline points="16 17 21 12 16 7" />
+                  <line x1="21" y1="12" x2="9" y2="12" />
+                </svg>
+                <span>Salir</span>
+              </button>
             </div>
           </header>
 
           <div class="editor-empty" id="empty-state">
             <div class="empty-card">
+              <div class="empty-icon" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="12" y1="18" x2="12" y2="12" />
+                  <line x1="9" y1="15" x2="15" y2="15" />
+                </svg>
+              </div>
               <h3>Sin notas abiertas</h3>
-              <p>Crea una nota nueva o selecciona una de la barra lateral.</p>
-              <button class="primary" id="empty-new-note" type="button">Crear primera nota</button>
+              <p>Crea una nota nueva o selecciona una de la barra lateral para empezar a escribir.</p>
+              <button class="primary" id="empty-new-note" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Crear primera nota</span>
+              </button>
             </div>
           </div>
 
           <label class="editor-wrap hidden" id="editor-wrap">
             <span class="sr-only">Editor de nota</span>
-            <textarea id="editor" spellcheck="true" placeholder="Escribe aquí..."></textarea>
+            <textarea id="editor" spellcheck="true" placeholder="Empieza a escribir tu nota aquí..."></textarea>
           </label>
         </section>
       </section>

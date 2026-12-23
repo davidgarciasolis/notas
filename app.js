@@ -15,6 +15,7 @@ const els = {
   loginForm: document.getElementById('login-form'),
   usuario: document.getElementById('usuario'),
   password: document.getElementById('password'),
+  togglePassword: document.getElementById('toggle-password'),
   loginError: document.getElementById('login-error'),
   appView: document.getElementById('app-view'),
   noteList: document.getElementById('note-list'),
@@ -103,6 +104,7 @@ function clearSession() {
 function setStatus(message, tone = 'neutral') {
   els.saveStatus.textContent = message;
   els.saveStatus.dataset.tone = tone;
+  els.saveStatus.dataset.busy = String(message.endsWith('...'));
 }
 
 function setLoginError(message = '') {
@@ -894,6 +896,16 @@ async function handleLoginSubmit(event) {
 
 function wireEvents() {
   els.loginForm.addEventListener('submit', handleLoginSubmit);
+  if (els.togglePassword) {
+    els.togglePassword.addEventListener('click', () => {
+      const show = els.password.type === 'password';
+      els.password.type = show ? 'text' : 'password';
+      els.togglePassword.setAttribute('aria-pressed', String(show));
+      els.togglePassword.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Mostrar contraseña');
+      els.togglePassword.querySelector('.icon-eye')?.classList.toggle('hidden', show);
+      els.togglePassword.querySelector('.icon-eye-off')?.classList.toggle('hidden', !show);
+    });
+  }
   els.noteList.addEventListener('click', (event) => {
     const item = event.target.closest('.note-item');
     if (!item) return;
