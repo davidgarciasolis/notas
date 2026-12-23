@@ -133,13 +133,13 @@ h3 {
 
 .shell {
   height: 100dvh;
-  padding: 20px;
+  padding: 10px;
   overflow: hidden;
 }
 
 .login-panel,
 .workspace {
-  max-width: 1460px;
+  width: 100%;
   margin: 0 auto;
 }
 
@@ -286,7 +286,7 @@ textarea:focus {
 /* ---------- Login View ---------- */
 
 .login-panel {
-  height: calc(100dvh - 40px);
+  height: calc(100dvh - 20px);
   display: grid;
   place-items: center;
   padding: 12px;
@@ -459,9 +459,9 @@ textarea:focus {
 
 .workspace {
   display: grid;
-  grid-template-columns: 316px minmax(0, 1fr);
-  gap: 16px;
-  height: calc(100dvh - 40px);
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 10px;
+  height: calc(100dvh - 20px);
   min-height: 0;
 }
 
@@ -488,8 +488,8 @@ textarea:focus {
 .sidebar {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 14px;
-  padding: 18px 16px 14px;
+  gap: 10px;
+  padding: 14px 12px 10px;
   background: var(--panel);
   backdrop-filter: blur(20px);
 }
@@ -587,10 +587,10 @@ textarea:focus {
   position: relative;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 4px 6px 2px;
+  padding: 2px 2px 6px 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-height: 0;
   scrollbar-gutter: stable;
 }
@@ -628,12 +628,12 @@ textarea:focus {
   width: 100%;
   flex: 0 0 auto;
   text-align: left;
-  border-radius: 13px;
-  padding: 12px 14px;
+  border-radius: 12px;
+  padding: 10px 12px;
   border: 1px solid transparent;
   background: transparent;
   display: grid;
-  gap: 5px;
+  gap: 3px;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease,
@@ -663,7 +663,7 @@ textarea:focus {
   background: var(--surface);
   border-color: rgba(26, 92, 99, 0.22);
   box-shadow: var(--shadow-sm);
-  padding-left: 16px;
+  padding-left: 14px;
 }
 
 .note-item.active::before {
@@ -753,8 +753,8 @@ textarea:focus {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  padding: 18px 26px 15px;
+  gap: 14px;
+  padding: 14px 20px 12px;
   border-bottom: 1px solid var(--line);
   background: rgba(253, 252, 249, 0.92);
 }
@@ -903,10 +903,10 @@ textarea:focus {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  padding: 28px max(28px, calc((100% - 760px) / 2)) 48px;
+  padding: 18px 22px 28px;
   font-family: var(--font);
-  font-size: 1.03rem;
-  line-height: 1.75;
+  font-size: 1rem;
+  line-height: 1.6;
   letter-spacing: -0.005em;
   color: var(--text);
   caret-color: var(--accent);
@@ -925,27 +925,27 @@ textarea:focus {
 
 @media (max-width: 960px) {
   .shell {
-    padding: 12px;
+    padding: 8px;
   }
 
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(190px, 34%) minmax(0, 1fr);
-    gap: 12px;
-    height: calc(100dvh - 24px);
+    grid-template-rows: minmax(170px, 32%) minmax(0, 1fr);
+    gap: 8px;
+    height: calc(100dvh - 16px);
   }
 
   .sidebar,
   .editor-pane {
-    border-radius: 20px;
+    border-radius: 18px;
   }
 
   .editor-header {
-    padding: 14px 18px;
+    padding: 12px 14px;
   }
 
   #editor {
-    padding: 20px 20px 36px;
+    padding: 14px 16px 24px;
   }
 }
 
