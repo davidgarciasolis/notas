@@ -175,6 +175,38 @@
             </button>
           </div>
 
+          <div class="view-tabs" role="tablist" aria-label="Vista de notas">
+            <button
+              type="button"
+              class="view-tab active"
+              id="tab-active"
+              role="tab"
+              aria-selected="true"
+              data-view="active"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+              <span>Notas</span>
+            </button>
+            <button
+              type="button"
+              class="view-tab"
+              id="tab-trash"
+              role="tab"
+              aria-selected="false"
+              data-view="trash"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+              <span>Papelera</span>
+            </button>
+          </div>
+
           <label class="search">
             <span class="sr-only">Buscar en notas</span>
             <span class="search-wrap">
@@ -209,6 +241,13 @@
             </div>
             <div class="header-actions">
               <span class="status-pill" id="save-status" data-tone="neutral">Sin cambios</span>
+              <button class="btn-restore hidden" id="restore-note" type="button" title="Restaurar nota" aria-label="Restaurar nota">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="1 4 1 10 7 10" />
+                  <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+                </svg>
+                <span>Restaurar</span>
+              </button>
               <button class="btn-danger" id="delete-note" type="button" title="Eliminar nota" aria-label="Eliminar nota">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="3 6 5 6 21 6" />
@@ -254,6 +293,20 @@
             </div>
           </header>
 
+          <div class="trash-banner hidden" id="trash-banner" role="status">
+            <div class="trash-banner-text">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <span>Esta nota está en la papelera y se muestra en solo lectura.</span>
+            </div>
+            <button type="button" class="btn-restore btn-restore--sm" id="restore-banner-btn">
+              <span>Restaurar nota</span>
+            </button>
+          </div>
+
           <div class="editor-empty" id="empty-state">
             <div class="empty-card">
               <div class="empty-icon" aria-hidden="true">
@@ -264,14 +317,17 @@
                   <line x1="9" y1="15" x2="15" y2="15" />
                 </svg>
               </div>
-              <h3>Sin notas abiertas</h3>
-              <p>Crea una nota nueva o selecciona una de la barra lateral para empezar a escribir.</p>
+              <h3 id="empty-title">Sin notas abiertas</h3>
+              <p id="empty-description">Crea una nota nueva o selecciona una de la barra lateral para empezar a escribir.</p>
               <button class="primary" id="empty-new-note" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="12" y1="5" x2="12" y2="19" />
                   <line x1="5" y1="12" x2="19" y2="12" />
                 </svg>
                 <span>Crear primera nota</span>
+              </button>
+              <button class="btn-secondary hidden" id="empty-back-notes" type="button">
+                <span>Volver a notas</span>
               </button>
             </div>
           </div>
@@ -283,6 +339,39 @@
         </section>
       </section>
     </main>
+
+    <div
+      class="modal-backdrop hidden"
+      id="confirm-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      aria-describedby="confirm-modal-body"
+    >
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-icon" id="confirm-modal-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+          </div>
+          <div class="modal-copy">
+            <h3 id="confirm-modal-title">Mover a la papelera</h3>
+            <p id="confirm-modal-body"></p>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="confirm-cancel">Cancelar</button>
+          <button type="button" class="btn-danger-solid" id="confirm-accept">Mover a la papelera</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
 
     <script type="module" src="./app.js"></script>
   </body>

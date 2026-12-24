@@ -21,25 +21,41 @@ const els = {
   togglePassword: document.getElementById('toggle-password'),
   loginError: document.getElementById('login-error'),
   appView: document.getElementById('app-view'),
+  tabActive: document.getElementById('tab-active'),
+  tabTrash: document.getElementById('tab-trash'),
   noteList: document.getElementById('note-list'),
   notesCount: document.getElementById('notes-count'),
   search: document.getElementById('search'),
   clearSearch: document.getElementById('clear-search'),
   newNote: document.getElementById('new-note'),
   emptyNewNote: document.getElementById('empty-new-note'),
+  emptyBackNotes: document.getElementById('empty-back-notes'),
   logout: document.getElementById('logout'),
+  editorPane: document.querySelector('.editor-pane'),
   noteTitle: document.getElementById('note-title'),
   noteMeta: document.getElementById('note-meta'),
   saveStatus: document.getElementById('save-status'),
+  restoreNote: document.getElementById('restore-note'),
   deleteNote: document.getElementById('delete-note'),
+  trashBanner: document.getElementById('trash-banner'),
+  restoreBannerBtn: document.getElementById('restore-banner-btn'),
   emptyState: document.getElementById('empty-state'),
+  emptyTitle: document.getElementById('empty-title'),
+  emptyDescription: document.getElementById('empty-description'),
   editorWrap: document.getElementById('editor-wrap'),
-  editor: document.getElementById('editor')
+  editor: document.getElementById('editor'),
+  confirmModal: document.getElementById('confirm-modal'),
+  confirmModalTitle: document.getElementById('confirm-modal-title'),
+  confirmModalBody: document.getElementById('confirm-modal-body'),
+  confirmCancel: document.getElementById('confirm-cancel'),
+  confirmAccept: document.getElementById('confirm-accept'),
+  toastRegion: document.getElementById('toast-region')
 };
 
 const state = {
   token: null,
   tokenExpiresAt: 0,
+  view: 'active',
   notes: [],
   currentNote: null,
   selectedId: null,
@@ -49,6 +65,7 @@ const state = {
   loadingNotes: false,
   authLoading: false,
   creatingNote: false,
+  restoringIds: new Set(),
   savingByNote: new Map(),
   saveTimers: new Map(),
   originalSnapshots: new Map(),
@@ -57,6 +74,10 @@ const state = {
   notesLoadToken: 0,
   selectionToken: 0
 };
+
+let modalResolver = null;
+let modalPreviousFocus = null;
+const activeToasts = [];
 
 const noteListDateFormatter = new Intl.DateTimeFormat('es-ES', {
   day: '2-digit',
@@ -132,6 +153,218 @@ function syncSearchClearButton() {
   els.clearSearch.classList.toggle('hidden', !els.search.value);
 }
 
+function syncViewTabs() {
+  const isTrash = state.view === 'trash';
+  if (els.tabActive) {
+    els.tabActive.classList.toggle('active', !isTrash);
+    els.tabActive.setAttribute('aria-selected', String(!isTrash));
+  }
+  if (els.tabTrash) {
+    els.tabTrash.classList.toggle('active', isTrash);
+    els.tabTrash.setAttribute('aria-selected', String(isTrash));
+  }
+  if (els.search) {
+    els.search.placeholder = isTrash
+      ? 'Buscar en la papelera...'
+      : 'Buscar en todas las notas...';
+  }
+  if (els.editorPane) {
+    els.editorPane.classList.toggle('is-trash', isTrash);
+  }
+}
+
+function closeConfirmModal(result = false) {
+  if (!modalResolver) return;
+  const resolve = modalResolver;
+  modalResolver = null;
+  document.removeEventListener('keydown', handleModalKeydown);
+  els.confirmModal?.classList.add('hidden');
+  const prev = modalPreviousFocus;
+  modalPreviousFocus = null;
+  if (prev && prev.isConnected && typeof prev.focus === 'function') {
+    prev.focus();
+  }
+  resolve(result);
+}
+
+function handleModalKeydown(event) {
+  if (!modalResolver) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeConfirmModal(false);
+    return;
+  }
+  if (event.key === 'Tab') {
+    const focusables = [els.confirmCancel, els.confirmAccept].filter(Boolean);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+function confirmAction({
+  title,
+  message,
+  confirmLabel = 'Confirmar',
+  cancelLabel = 'Cancelar'
+}) {
+  if (!els.confirmModal) {
+    return Promise.resolve(false);
+  }
+  if (modalResolver) {
+    closeConfirmModal(false);
+  }
+  modalPreviousFocus = document.activeElement;
+  els.confirmModalTitle.textContent = title;
+  els.confirmModalBody.textContent = message;
+  els.confirmAccept.textContent = confirmLabel;
+  els.confirmCancel.textContent = cancelLabel;
+  els.confirmModal.classList.remove('hidden');
+  document.addEventListener('keydown', handleModalKeydown);
+
+  return new Promise((resolve) => {
+    modalResolver = resolve;
+    requestAnimationFrame(() => els.confirmAccept?.focus());
+  });
+}
+
+function dismissToast(entry) {
+  if (!entry || entry.closed) return;
+  entry.closed = true;
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+  }
+  const index = activeToasts.indexOf(entry);
+  if (index !== -1) activeToasts.splice(index, 1);
+  entry.element.classList.add('is-leaving');
+  setTimeout(() => {
+    entry.element.remove();
+  }, 180);
+}
+
+function dismissToastsByKey(key) {
+  if (!key) return;
+  for (const entry of [...activeToasts]) {
+    if (entry.key === key) {
+      dismissToast(entry);
+    }
+  }
+}
+
+function clearToasts() {
+  for (const entry of [...activeToasts]) {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.closed = true;
+    entry.element.remove();
+  }
+  activeToasts.length = 0;
+}
+
+function showToast({
+  message,
+  tone = 'neutral',
+  actionLabel = '',
+  onAction = null,
+  duration = 4500,
+  key = ''
+}) {
+  if (!els.toastRegion) return null;
+
+  if (key) {
+    dismissToastsByKey(key);
+  }
+
+  while (activeToasts.length >= 3) {
+    dismissToast(activeToasts[0]);
+  }
+
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.dataset.tone = tone;
+  toast.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+
+  const dot = document.createElement('span');
+  dot.className = 'toast-dot';
+  dot.setAttribute('aria-hidden', 'true');
+
+  const text = document.createElement('span');
+  text.className = 'toast-message';
+  text.textContent = message;
+
+  toast.append(dot, text);
+
+  const entry = {
+    key,
+    element: toast,
+    timer: null,
+    remaining: duration,
+    startedAt: 0,
+    closed: false
+  };
+
+  const pauseTimer = () => {
+    if (entry.closed || !entry.timer) return;
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.remaining = Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
+  };
+
+  const startTimer = () => {
+    if (entry.closed || entry.timer || entry.remaining <= 0) return;
+    entry.startedAt = Date.now();
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      dismissToast(entry);
+    }, entry.remaining);
+  };
+
+  if (actionLabel && typeof onAction === 'function') {
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'toast-action';
+    actionBtn.textContent = actionLabel;
+    actionBtn.addEventListener('click', async () => {
+      actionBtn.disabled = true;
+      pauseTimer();
+      try {
+        await onAction();
+      } catch (error) {
+        console.error(error);
+      } finally {
+        dismissToast(entry);
+      }
+    });
+    toast.appendChild(actionBtn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Cerrar aviso');
+  closeBtn.innerHTML =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  closeBtn.addEventListener('click', () => dismissToast(entry));
+  toast.appendChild(closeBtn);
+
+  toast.addEventListener('mouseenter', pauseTimer);
+  toast.addEventListener('focusin', pauseTimer);
+  toast.addEventListener('mouseleave', startTimer);
+  toast.addEventListener('focusout', startTimer);
+
+  els.toastRegion.appendChild(toast);
+  activeToasts.push(entry);
+  startTimer();
+  return entry;
+}
+
 function saveSession() {
   localStorage.setItem(
     STORAGE_KEY,
@@ -157,15 +390,20 @@ function loadSession() {
 function clearSession() {
   state.token = null;
   state.tokenExpiresAt = 0;
+  state.view = 'active';
   state.notesLoadToken += 1;
   state.removedNoteIds.clear();
+  state.restoringIds.clear();
   state.originalSnapshots.clear();
   state.currentNote = null;
+  closeConfirmModal(false);
+  clearToasts();
   localStorage.removeItem(STORAGE_KEY);
   if (state.searchTimer) {
     clearTimeout(state.searchTimer);
     state.searchTimer = null;
   }
+  syncViewTabs();
 }
 
 function setStatus(message, tone = 'neutral') {
@@ -276,13 +514,13 @@ function displayNoteTitle(note) {
   return note.titulo || noteTitleFromBody(note.nota);
 }
 
-function buildNotesQuery({ page = 1, search = '' } = {}) {
+function buildNotesQuery({ page = 1, search = '', view = state.view } = {}) {
   const query = new URLSearchParams({
     fields: 'id,titulo,date_updated,eliminada',
     sort: '-date_updated,-date_created',
     limit: String(MAX_PAGE_SIZE),
     page: String(page),
-    'filter[eliminada][_eq]': 'false'
+    'filter[eliminada][_eq]': view === 'trash' ? 'true' : 'false'
   });
 
   const normalizedSearch = search.trim();
@@ -294,19 +532,21 @@ function buildNotesQuery({ page = 1, search = '' } = {}) {
   return query;
 }
 
-async function fetchNotesPage({ page = 1, search = '' } = {}) {
-  const response = await apiRequest(`/items/${COLLECTION}?${buildNotesQuery({ page, search }).toString()}`);
+async function fetchNotesPage({ page = 1, search = '', view = state.view } = {}) {
+  const response = await apiRequest(`/items/${COLLECTION}?${buildNotesQuery({ page, search, view }).toString()}`);
   return Array.isArray(response?.data)
-    ? response.data.map(normalizeNote).filter((note) => note?.eliminada !== true)
+    ? response.data
+        .map(normalizeNote)
+        .filter((note) => (view === 'trash' ? note?.eliminada === true : note?.eliminada !== true))
     : [];
 }
 
-async function fetchAllNotes({ search = '' } = {}) {
+async function fetchAllNotes({ search = '', view = state.view } = {}) {
   let page = 1;
   const items = [];
 
   while (true) {
-    const pageItems = await fetchNotesPage({ page, search });
+    const pageItems = await fetchNotesPage({ page, search, view });
     items.push(...pageItems);
     if (pageItems.length < MAX_PAGE_SIZE) break;
     page += 1;
@@ -315,10 +555,10 @@ async function fetchAllNotes({ search = '' } = {}) {
   return items;
 }
 
-async function fetchNoteById(noteId) {
+async function fetchNoteById(noteId, { allowDeleted = false } = {}) {
   const response = await apiRequest(`/items/${COLLECTION}/${noteId}`);
   const note = normalizeNote(response?.data || response);
-  if (note?.eliminada) {
+  if (!allowDeleted && note?.eliminada) {
     throw new Error('La nota fue eliminada');
   }
   return note;
@@ -326,42 +566,51 @@ async function fetchNoteById(noteId) {
 
 async function loadNotesList({ selectFirst = false } = {}) {
   const loadToken = ++state.notesLoadToken;
+  const viewAtStart = state.view;
   state.loadingNotes = true;
   render();
   const search = state.searchQuery.trim();
   const searching = Boolean(search);
 
   try {
-    const notes = search ? await fetchNotesPage({ page: 1, search }) : await fetchAllNotes();
+    const notes = search
+      ? await fetchNotesPage({ page: 1, search, view: viewAtStart })
+      : await fetchAllNotes({ view: viewAtStart });
     if (!state.token) return;
-    if (loadToken !== state.notesLoadToken) return;
+    if (loadToken !== state.notesLoadToken || viewAtStart !== state.view) return;
 
     state.notes = notes;
 
     if (selectFirst && !searching && !state.selectedId && state.notes.length) {
-      if (loadToken !== state.notesLoadToken) return;
+      if (loadToken !== state.notesLoadToken || viewAtStart !== state.view) return;
       await selectNote(state.notes[0].id, { focus: false, skipStatus: true });
-      if (loadToken !== state.notesLoadToken) return;
+      if (loadToken !== state.notesLoadToken || viewAtStart !== state.view) return;
     }
 
-    if (loadToken !== state.notesLoadToken) return;
+    if (loadToken !== state.notesLoadToken || viewAtStart !== state.view) return;
 
+    const isTrash = viewAtStart === 'trash';
     if (!state.notes.length && !state.selectedId) {
       state.currentNote = null;
       state.draft = '';
       state.lastSavedDraft = '';
-      setStatus(searching ? 'Sin coincidencias' : 'Sin notas', 'neutral');
+      setStatus(
+        searching ? 'Sin coincidencias' : isTrash ? 'Papelera vacía' : 'Sin notas',
+        'neutral'
+      );
     } else if (!state.notes.length && searching) {
       setStatus('Sin coincidencias', 'neutral');
     } else if (searching) {
       setStatus(`${state.notes.length} resultado${state.notes.length === 1 ? '' : 's'}`, 'neutral');
+    } else if (isTrash && state.selectedId) {
+      setStatus('En papelera', 'pending');
     } else {
       setStatus('Sin cambios', 'neutral');
     }
 
     render();
   } finally {
-    if (loadToken === state.notesLoadToken) {
+    if (loadToken === state.notesLoadToken && viewAtStart === state.view) {
       state.loadingNotes = false;
       render();
     }
@@ -387,8 +636,15 @@ function renderNotesList() {
   const items = state.notes;
   const scrollTop = els.noteList.scrollTop;
   const loading = state.loadingNotes;
-  const loadingLabel = state.searchQuery.trim() ? 'Buscando...' : 'Cargando notas...';
-  els.notesCount.textContent = `${items.length} nota${items.length === 1 ? '' : 's'}`;
+  const isTrash = state.view === 'trash';
+  const loadingLabel = state.searchQuery.trim()
+    ? 'Buscando...'
+    : isTrash
+      ? 'Cargando papelera...'
+      : 'Cargando notas...';
+  els.notesCount.textContent = isTrash
+    ? `${items.length} en papelera`
+    : `${items.length} nota${items.length === 1 ? '' : 's'}`;
   els.notesCount.classList.toggle('is-loading', loading);
   els.noteList.classList.toggle('is-loading', loading);
   els.noteList.setAttribute('aria-busy', String(loading));
@@ -429,9 +685,15 @@ function renderNotesList() {
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'note-list-empty';
-    empty.textContent = state.searchQuery.trim()
-      ? 'No hay coincidencias para esa búsqueda.'
-      : 'Todavía no hay notas.';
+    if (isTrash) {
+      empty.textContent = state.searchQuery.trim()
+        ? 'No hay coincidencias en la papelera.'
+        : 'La papelera está vacía.';
+    } else {
+      empty.textContent = state.searchQuery.trim()
+        ? 'No hay coincidencias para esa búsqueda.'
+        : 'Todavía no hay notas.';
+    }
     els.noteList.appendChild(empty);
     return;
   }
@@ -484,16 +746,52 @@ function syncSelectedNotePreview() {
 function renderEditor() {
   const note = selectedNote();
   const hasNote = Boolean(note);
+  const isTrash = state.view === 'trash';
+  const isRestoring = hasNote && state.restoringIds.has(note.id);
+
   if (hasNote) {
     syncSelectedNotePreview();
+  } else if (isTrash) {
+    els.noteTitle.textContent = 'Papelera';
+    els.noteMeta.textContent = 'Selecciona una nota eliminada para revisarla o restaurarla.';
+    if (els.emptyTitle) {
+      els.emptyTitle.textContent = state.notes.length
+        ? 'Sin nota seleccionada'
+        : 'La papelera está vacía';
+    }
+    if (els.emptyDescription) {
+      els.emptyDescription.textContent =
+        'Las notas que elimines aparecerán aquí para que puedas recuperarlas cuando quieras.';
+    }
   } else {
     els.noteTitle.textContent = 'Selecciona una nota';
     els.noteMeta.textContent = 'Crea una nueva nota desde la barra lateral.';
+    if (els.emptyTitle) {
+      els.emptyTitle.textContent = 'Sin notas abiertas';
+    }
+    if (els.emptyDescription) {
+      els.emptyDescription.textContent =
+        'Crea una nota nueva o selecciona una de la barra lateral para empezar a escribir.';
+    }
   }
 
   els.emptyState.classList.toggle('hidden', hasNote);
+  els.emptyNewNote?.classList.toggle('hidden', isTrash);
+  els.emptyBackNotes?.classList.toggle('hidden', !isTrash);
   els.editorWrap.classList.toggle('hidden', !hasNote);
-  els.deleteNote.disabled = !hasNote;
+  els.trashBanner?.classList.toggle('hidden', !(isTrash && hasNote));
+  els.editor.readOnly = isTrash;
+
+  els.deleteNote.classList.toggle('hidden', isTrash);
+  els.deleteNote.disabled = !hasNote || isTrash;
+
+  if (els.restoreNote) {
+    els.restoreNote.classList.toggle('hidden', !isTrash);
+    els.restoreNote.disabled = !hasNote || !isTrash || isRestoring;
+  }
+  if (els.restoreBannerBtn) {
+    els.restoreBannerBtn.disabled = !hasNote || !isTrash || isRestoring;
+  }
 
   if (hasNote && els.editor.value !== state.draft) {
     els.editor.value = state.draft;
@@ -610,7 +908,11 @@ async function createNote() {
     setStatus('Sin cambios', 'neutral');
   } catch (error) {
     setStatus('No se pudo crear la nota', 'error');
-    alert(error.message);
+    showToast({
+      message: error.message || 'No se pudo crear la nota',
+      tone: 'error',
+      duration: 6000
+    });
   } finally {
     state.creatingNote = false;
     render();
@@ -758,8 +1060,10 @@ async function selectNote(id, options = {}) {
   const { focus = true, skipStatus = false } = options;
   if (!state.notes.some((item) => item.id === id) && state.currentNote?.id !== id) return;
 
+  const viewAtStart = state.view;
+  const isTrash = viewAtStart === 'trash';
   const current = selectedNote();
-  if (current && current.id !== id && current.id && state.draft !== state.lastSavedDraft) {
+  if (!isTrash && current && current.id !== id && current.id && state.draft !== state.lastSavedDraft) {
     immediateSave(current.id, state.draft);
   }
 
@@ -768,13 +1072,31 @@ async function selectNote(id, options = {}) {
     setStatus('Cargando nota...', 'neutral');
   }
 
-  const note = state.currentNote?.id === id ? state.currentNote : await fetchNoteById(id);
+  let note;
+  try {
+    note =
+      state.currentNote?.id === id
+        ? state.currentNote
+        : await fetchNoteById(id, { allowDeleted: isTrash });
+  } catch (error) {
+    console.error(error);
+    if (token === state.selectionToken && viewAtStart === state.view) {
+      setStatus('No se pudo cargar', 'error');
+      showToast({
+        message: error.message || 'No se pudo cargar la nota',
+        tone: 'error',
+        duration: 6000
+      });
+    }
+    return;
+  }
+
   if (!state.token) return;
-  if (token !== state.selectionToken) return;
+  if (token !== state.selectionToken || viewAtStart !== state.view) return;
 
   state.selectedId = id;
   state.currentNote = note;
-  if (!state.originalSnapshots.has(id)) {
+  if (!isTrash && !state.originalSnapshots.has(id)) {
     state.originalSnapshots.set(id, {
       nota: note.nota || '',
       titulo: storedNoteTitleFromBody(note.nota || ''),
@@ -784,20 +1106,176 @@ async function selectNote(id, options = {}) {
   state.draft = note.nota || '';
   state.lastSavedDraft = state.draft;
   els.editor.value = state.draft;
-  setStatus('Sin cambios', 'neutral');
+  setStatus(isTrash ? 'En papelera' : 'Sin cambios', isTrash ? 'pending' : 'neutral');
   render();
 
-  if (focus) {
+  if (focus && !isTrash) {
     requestAnimationFrame(() => els.editor.focus());
   }
 }
 
+async function switchView(nextView, { selectFirst = true } = {}) {
+  const target = nextView === 'trash' ? 'trash' : 'active';
+  if (target === state.view) return;
+
+  if (state.view === 'active' && state.selectedId && state.draft !== state.lastSavedDraft) {
+    immediateSave(state.selectedId, state.draft);
+  }
+
+  if (state.searchTimer) {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = null;
+  }
+
+  state.view = target;
+  state.selectedId = null;
+  state.currentNote = null;
+  state.draft = '';
+  state.lastSavedDraft = '';
+  state.notes = [];
+  els.editor.value = '';
+  els.search.value = '';
+  state.searchQuery = '';
+  syncSearchClearButton();
+  syncViewTabs();
+
+  try {
+    await loadNotesList({ selectFirst });
+  } catch (error) {
+    console.error(error);
+    setStatus('No se pudo cargar el listado', 'error');
+    showToast({
+      message: error.message || 'No se pudo cargar el listado',
+      tone: 'error',
+      duration: 6000
+    });
+  }
+}
+
+async function openRestoredNote(noteId) {
+  await switchView('active', { selectFirst: false });
+  if (!state.token) return;
+  if (state.notes.some((item) => item.id === noteId)) {
+    await selectNote(noteId, { focus: true, skipStatus: true });
+    setStatus('Sin cambios', 'neutral');
+  }
+}
+
+async function restoreNote(noteId, { fromUndo = false } = {}) {
+  if (!noteId || state.restoringIds.has(noteId)) return;
+  state.restoringIds.add(noteId);
+  state.removedNoteIds.delete(noteId);
+  renderEditor();
+
+  const wasSelectedInTrash = state.view === 'trash' && state.selectedId === noteId;
+  if (wasSelectedInTrash) {
+    setStatus('Restaurando nota...', 'neutral');
+  }
+
+  try {
+    const response = await apiRequest(`/items/${COLLECTION}/${noteId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ eliminada: false })
+    });
+
+    const restored = normalizeNote(response?.data || response);
+    dismissToastsByKey(`trash-undo-${noteId}`);
+
+    if (fromUndo && state.view === 'active') {
+      if (state.searchQuery.trim()) {
+        await loadNotesList();
+        if (state.notes.some((item) => item.id === restored.id)) {
+          await selectNote(restored.id, { focus: false, skipStatus: true });
+        }
+      } else {
+        upsertNote(restored);
+        state.currentNote = restored;
+        await selectNote(restored.id, { focus: false, skipStatus: true });
+      }
+      setStatus('Nota restaurada', 'success');
+      showToast({
+        message: 'Nota restaurada',
+        tone: 'success',
+        duration: 3500
+      });
+      return;
+    }
+
+    if (state.view === 'trash') {
+      updateNotesAfterRemoval(noteId);
+      const remaining = sortedNoteSummaries();
+      if (wasSelectedInTrash) {
+        if (remaining.length) {
+          state.selectedId = null;
+          state.draft = '';
+          state.lastSavedDraft = '';
+          await selectNote(remaining[0].id, { focus: false, skipStatus: true });
+          setStatus('En papelera', 'pending');
+        } else {
+          state.selectedId = null;
+          state.draft = '';
+          state.lastSavedDraft = '';
+          els.editor.value = '';
+          setStatus('Papelera vacía', 'neutral');
+          render();
+        }
+      } else {
+        renderNotesList();
+      }
+      showToast({
+        message: 'Nota restaurada',
+        tone: 'success',
+        duration: 5500,
+        actionLabel: 'Abrir',
+        onAction: () => openRestoredNote(noteId)
+      });
+      return;
+    }
+
+    if (state.view === 'active') {
+      if (state.searchQuery.trim()) {
+        await loadNotesList();
+      } else {
+        upsertNote(restored);
+        renderNotesList();
+      }
+      showToast({
+        message: 'Nota restaurada',
+        tone: 'success',
+        duration: 3500
+      });
+    }
+  } catch (error) {
+    console.error(error);
+    if (fromUndo) {
+      state.removedNoteIds.add(noteId);
+    }
+    if (wasSelectedInTrash) {
+      setStatus('No se pudo restaurar', 'error');
+    }
+    showToast({
+      message: error.message || 'No se pudo restaurar la nota',
+      tone: 'error',
+      duration: 6000
+    });
+  } finally {
+    state.restoringIds.delete(noteId);
+    renderEditor();
+  }
+}
+
 async function deleteSelectedNote() {
+  if (state.view !== 'active') return;
   const note = selectedNote();
   if (!note) return;
 
   const label = displayNoteTitle(note);
-  const confirmed = confirm(`¿Eliminar la nota "${label}"? Dejará de aparecer en la aplicación.`);
+  const confirmed = await confirmAction({
+    title: 'Mover a la papelera',
+    message: `La nota «${label}» se moverá a la papelera. Podrás recuperarla cuando quieras.`,
+    confirmLabel: 'Mover a la papelera',
+    cancelLabel: 'Cancelar'
+  });
   if (!confirmed) return;
 
   const noteId = note.id;
@@ -830,16 +1308,29 @@ async function deleteSelectedNote() {
       setStatus('Nota eliminada', 'success');
       render();
     }
+
+    showToast({
+      key: `trash-undo-${noteId}`,
+      message: 'Nota movida a la papelera',
+      tone: 'neutral',
+      actionLabel: 'Deshacer',
+      duration: 7000,
+      onAction: () => restoreNote(noteId, { fromUndo: true })
+    });
   } catch (error) {
     console.error(error);
     state.removedNoteIds.delete(noteId);
     setStatus('No se pudo eliminar', 'error');
-    alert(error.message);
+    showToast({
+      message: error.message || 'No se pudo eliminar la nota',
+      tone: 'error',
+      duration: 6000
+    });
   }
 }
 
 function handleEditorInput() {
-  if (!state.selectedId) return;
+  if (state.view === 'trash' || !state.selectedId) return;
   state.draft = els.editor.value;
   syncSelectedNotePreview();
 
@@ -901,6 +1392,7 @@ function outdentEditorSelection() {
 }
 
 function handleEditorKeydown(event) {
+  if (state.view === 'trash') return;
   if (event.key !== 'Tab') return;
   event.preventDefault();
 
@@ -975,9 +1467,15 @@ function wireEvents() {
       els.togglePassword.querySelector('.icon-eye-off')?.classList.toggle('hidden', !show);
     });
   }
+  els.tabActive?.addEventListener('click', () => {
+    switchView('active');
+  });
+  els.tabTrash?.addEventListener('click', () => {
+    switchView('trash');
+  });
   els.noteList.addEventListener('click', (event) => {
     const item = event.target.closest('.note-item');
-    if (!item) return;
+    if (!item || !item.dataset.id) return;
     selectNote(Number(item.dataset.id));
   });
   els.search.addEventListener('input', () => {
@@ -1001,14 +1499,33 @@ function wireEvents() {
       els.search.focus();
     });
   }
-  els.newNote.addEventListener('click', () => {
-    if (state.selectedId && state.draft !== state.lastSavedDraft) {
+  els.newNote.addEventListener('click', async () => {
+    if (state.view === 'trash') {
+      await switchView('active', { selectFirst: false });
+      if (!state.token) return;
+    } else if (state.selectedId && state.draft !== state.lastSavedDraft) {
       immediateSave(state.selectedId, state.draft);
     }
     createNote();
   });
   els.emptyNewNote.addEventListener('click', createNote);
+  els.emptyBackNotes?.addEventListener('click', () => {
+    switchView('active');
+  });
+  els.restoreNote?.addEventListener('click', () => {
+    if (state.selectedId) restoreNote(state.selectedId);
+  });
+  els.restoreBannerBtn?.addEventListener('click', () => {
+    if (state.selectedId) restoreNote(state.selectedId);
+  });
   els.deleteNote.addEventListener('click', deleteSelectedNote);
+  els.confirmCancel?.addEventListener('click', () => closeConfirmModal(false));
+  els.confirmAccept?.addEventListener('click', () => closeConfirmModal(true));
+  els.confirmModal?.addEventListener('click', (event) => {
+    if (event.target === els.confirmModal) {
+      closeConfirmModal(false);
+    }
+  });
   els.logout.addEventListener('click', () => {
     const token = state.token;
     clearSession();
@@ -1017,6 +1534,9 @@ function wireEvents() {
     state.notes = [];
     state.currentNote = null;
     state.selectedId = null;
+    state.searchQuery = '';
+    els.search.value = '';
+    syncSearchClearButton();
     state.draft = '';
     state.lastSavedDraft = '';
     els.editor.value = '';
@@ -1031,6 +1551,7 @@ function wireEvents() {
 async function bootstrap() {
   initTheme();
   wireEvents();
+  syncViewTabs();
   syncSearchClearButton();
   renderAuthState();
   render();
