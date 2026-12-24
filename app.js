@@ -1,6 +1,7 @@
 const API_BASE = 'https://api3.mueblesavenida.com';
 const COLLECTION = 'notas';
 const STORAGE_KEY = 'notas.api.session';
+const THEME_STORAGE_KEY = 'notas.ui.theme';
 // Espera antes de persistir una edición. Da tiempo a corregir o deshacer
 // cambios accidentales sin alterar la fecha de modificación de la nota.
 const SAVE_DEBOUNCE_MS = 3000;
@@ -11,6 +12,8 @@ const MAX_PAGE_SIZE = 200;
 const EDITOR_TAB = '\t';
 
 const els = {
+  themeColorMeta: document.getElementById('theme-color-meta'),
+  themeToggles: Array.from(document.querySelectorAll('.theme-toggle')),
   loginView: document.getElementById('login-view'),
   loginForm: document.getElementById('login-form'),
   usuario: document.getElementById('usuario'),
@@ -21,6 +24,7 @@ const els = {
   noteList: document.getElementById('note-list'),
   notesCount: document.getElementById('notes-count'),
   search: document.getElementById('search'),
+  clearSearch: document.getElementById('clear-search'),
   newNote: document.getElementById('new-note'),
   emptyNewNote: document.getElementById('empty-new-note'),
   logout: document.getElementById('logout'),
@@ -64,6 +68,69 @@ const editorDateFormatter = new Intl.DateTimeFormat('es-ES', {
   dateStyle: 'medium',
   timeStyle: 'short'
 });
+
+function getStoredTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === 'dark' || stored === 'light' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveInitialTheme() {
+  return (
+    getStoredTheme() ||
+    (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  );
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  const isDark = next === 'dark';
+  document.documentElement.dataset.theme = next;
+  if (els.themeColorMeta) {
+    els.themeColorMeta.setAttribute('content', isDark ? '#151716' : '#f3efe6');
+  }
+  const label = isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
+  for (const button of els.themeToggles) {
+    button.setAttribute('aria-pressed', String(isDark));
+    button.setAttribute('aria-label', label);
+    button.setAttribute('title', label);
+    button.querySelector('.icon-sun')?.classList.toggle('hidden', !isDark);
+    button.querySelector('.icon-moon')?.classList.toggle('hidden', isDark);
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignorar si el almacenamiento no está disponible
+    }
+  }
+}
+
+function toggleTheme() {
+  const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  applyTheme(current === 'dark' ? 'light' : 'dark', { persist: true });
+}
+
+function initTheme() {
+  applyTheme(resolveInitialTheme());
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = (event) => {
+    if (!getStoredTheme()) {
+      applyTheme(event.matches ? 'dark' : 'light');
+    }
+  };
+  if (typeof media.addEventListener === 'function') {
+    media.addEventListener('change', onChange);
+  }
+}
+
+function syncSearchClearButton() {
+  if (!els.clearSearch) return;
+  els.clearSearch.classList.toggle('hidden', !els.search.value);
+}
 
 function saveSession() {
   localStorage.setItem(
@@ -361,8 +428,7 @@ function renderNotesList() {
 
   if (!items.length) {
     const empty = document.createElement('div');
-    empty.className = 'muted';
-    empty.style.padding = '12px 4px';
+    empty.className = 'note-list-empty';
     empty.textContent = state.searchQuery.trim()
       ? 'No hay coincidencias para esa búsqueda.'
       : 'Todavía no hay notas.';
@@ -633,7 +699,7 @@ async function persistNote(noteId, content) {
       // El usuario pudo seguir editando (o deshacer) mientras la petición
       // estaba en curso. Conservamos su borrador y programamos su guardado.
       if (state.draft !== content) {
-        setStatus('Cambios pendientes', 'neutral');
+        setStatus('Cambios pendientes', 'pending');
         queueSave(noteId, state.draft);
       }
     }
@@ -786,7 +852,7 @@ function handleEditorInput() {
     return;
   }
 
-  setStatus('Cambios pendientes', 'neutral');
+  setStatus('Cambios pendientes', 'pending');
   queueSave(state.selectedId, state.draft);
 }
 
@@ -895,6 +961,9 @@ async function handleLoginSubmit(event) {
 }
 
 function wireEvents() {
+  for (const button of els.themeToggles) {
+    button.addEventListener('click', toggleTheme);
+  }
   els.loginForm.addEventListener('submit', handleLoginSubmit);
   if (els.togglePassword) {
     els.togglePassword.addEventListener('click', () => {
@@ -913,8 +982,25 @@ function wireEvents() {
   });
   els.search.addEventListener('input', () => {
     state.searchQuery = els.search.value;
+    syncSearchClearButton();
     scheduleSearchReload();
   });
+  if (els.clearSearch) {
+    els.clearSearch.addEventListener('click', () => {
+      els.search.value = '';
+      state.searchQuery = '';
+      syncSearchClearButton();
+      if (state.searchTimer) {
+        clearTimeout(state.searchTimer);
+        state.searchTimer = null;
+      }
+      loadNotesList().catch((error) => {
+        console.error(error);
+        setStatus('No se pudo buscar', 'error');
+      });
+      els.search.focus();
+    });
+  }
   els.newNote.addEventListener('click', () => {
     if (state.selectedId && state.draft !== state.lastSavedDraft) {
       immediateSave(state.selectedId, state.draft);
@@ -943,7 +1029,9 @@ function wireEvents() {
 }
 
 async function bootstrap() {
+  initTheme();
   wireEvents();
+  syncSearchClearButton();
   renderAuthState();
   render();
 
