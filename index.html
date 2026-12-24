@@ -198,6 +198,37 @@
             </span>
           </label>
 
+          <div class="sidebar-filters" id="sidebar-filters">
+            <div class="filter-row">
+              <label class="folder-filter-wrap">
+                <span class="sr-only">Filtrar por carpeta</span>
+                <svg class="filter-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                <select id="folder-filter" aria-label="Filtrar por carpeta">
+                  <option value="">Todas las carpetas</option>
+                </select>
+                <svg class="select-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </label>
+              <button
+                type="button"
+                class="icon-btn filter-pin-btn"
+                id="filter-pinned"
+                aria-label="Mostrar solo fijadas"
+                aria-pressed="false"
+                title="Mostrar solo fijadas"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 17v5" />
+                  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                </svg>
+              </button>
+            </div>
+            <div class="tag-filter-strip hidden" id="tag-filter-strip" aria-label="Filtrar por etiqueta"></div>
+          </div>
+
           <div class="note-list" id="note-list" aria-label="Listado de notas"></div>
 
           <div class="view-tabs" role="tablist" aria-label="Vista de notas">
@@ -247,6 +278,19 @@
                   <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
                 </svg>
                 <span>Restaurar</span>
+              </button>
+              <button
+                type="button"
+                class="icon-btn btn-pin"
+                id="pin-note"
+                aria-label="Fijar nota"
+                aria-pressed="false"
+                title="Fijar nota"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 17v5" />
+                  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                </svg>
               </button>
               <button class="btn-danger" id="delete-note" type="button" title="Eliminar nota" aria-label="Eliminar nota">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -306,6 +350,54 @@
               <span>Restaurar nota</span>
             </button>
           </div>
+
+          <div class="note-org-bar hidden" id="note-org-bar">
+            <div class="org-folder">
+              <svg class="org-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              </svg>
+              <input
+                id="note-folder-input"
+                type="text"
+                list="folder-suggestions"
+                maxlength="80"
+                placeholder="Sin carpeta"
+                aria-label="Carpeta de la nota"
+              />
+              <button
+                type="button"
+                class="org-clear hidden"
+                id="clear-note-folder"
+                aria-label="Quitar carpeta"
+                title="Quitar carpeta"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+
+            <span class="org-divider" aria-hidden="true"></span>
+
+            <div class="org-tags">
+              <svg class="org-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                <line x1="7" y1="7" x2="7.01" y2="7" />
+              </svg>
+              <div class="org-tags-list" id="note-tags-list"></div>
+              <input
+                id="note-tag-input"
+                type="text"
+                list="tag-suggestions"
+                maxlength="32"
+                placeholder="+ etiqueta"
+                aria-label="Añadir etiqueta"
+              />
+            </div>
+          </div>
+          <datalist id="folder-suggestions"></datalist>
+          <datalist id="tag-suggestions"></datalist>
 
           <div class="editor-empty" id="empty-state">
             <div class="empty-card">

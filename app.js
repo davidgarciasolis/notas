@@ -7,6 +7,9 @@ const THEME_STORAGE_KEY = 'notas.ui.theme';
 const SAVE_DEBOUNCE_MS = 3000;
 const SEARCH_DEBOUNCE_MS = 350;
 const MAX_TITLE_LENGTH = 80;
+const MAX_FOLDER_LENGTH = 80;
+const MAX_TAG_LENGTH = 32;
+const MAX_TAGS_COLUMN_LENGTH = 500;
 const RETRY_DELAY_MS = 5000;
 const MAX_PAGE_SIZE = 200;
 const EDITOR_TAB = '\t';
@@ -27,6 +30,10 @@ const els = {
   notesCount: document.getElementById('notes-count'),
   search: document.getElementById('search'),
   clearSearch: document.getElementById('clear-search'),
+  sidebarFilters: document.getElementById('sidebar-filters'),
+  folderFilter: document.getElementById('folder-filter'),
+  filterPinned: document.getElementById('filter-pinned'),
+  tagFilterStrip: document.getElementById('tag-filter-strip'),
   newNote: document.getElementById('new-note'),
   emptyNewNote: document.getElementById('empty-new-note'),
   emptyBackNotes: document.getElementById('empty-back-notes'),
@@ -35,10 +42,18 @@ const els = {
   noteTitle: document.getElementById('note-title'),
   noteMeta: document.getElementById('note-meta'),
   saveStatus: document.getElementById('save-status'),
+  pinNote: document.getElementById('pin-note'),
   restoreNote: document.getElementById('restore-note'),
   deleteNote: document.getElementById('delete-note'),
   trashBanner: document.getElementById('trash-banner'),
   restoreBannerBtn: document.getElementById('restore-banner-btn'),
+  noteOrgBar: document.getElementById('note-org-bar'),
+  noteFolderInput: document.getElementById('note-folder-input'),
+  clearNoteFolder: document.getElementById('clear-note-folder'),
+  noteTagsList: document.getElementById('note-tags-list'),
+  noteTagInput: document.getElementById('note-tag-input'),
+  folderSuggestions: document.getElementById('folder-suggestions'),
+  tagSuggestions: document.getElementById('tag-suggestions'),
   emptyState: document.getElementById('empty-state'),
   emptyTitle: document.getElementById('empty-title'),
   emptyDescription: document.getElementById('empty-description'),
@@ -60,12 +75,16 @@ const state = {
   currentNote: null,
   selectedId: null,
   searchQuery: '',
+  pinnedOnly: false,
+  activeFolder: '',
+  activeTag: '',
   draft: '',
   lastSavedDraft: '',
   loadingNotes: false,
   authLoading: false,
   creatingNote: false,
   restoringIds: new Set(),
+  metaSavingByNote: new Set(),
   savingByNote: new Map(),
   saveTimers: new Map(),
   originalSnapshots: new Map(),
@@ -391,9 +410,13 @@ function clearSession() {
   state.token = null;
   state.tokenExpiresAt = 0;
   state.view = 'active';
+  state.pinnedOnly = false;
+  state.activeFolder = '';
+  state.activeTag = '';
   state.notesLoadToken += 1;
   state.removedNoteIds.clear();
   state.restoringIds.clear();
+  state.metaSavingByNote.clear();
   state.originalSnapshots.clear();
   state.currentNote = null;
   closeConfirmModal(false);
@@ -494,16 +517,87 @@ function storedNoteTitleFromBody(value = '') {
   return noteTitleFromBody(value).slice(0, MAX_TITLE_LENGTH);
 }
 
+function normalizePinned(raw) {
+  return raw === true || raw === 1 || raw === '1';
+}
+
+function normalizeFolder(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_FOLDER_LENGTH);
+  return cleaned || null;
+}
+
+function normalizeTag(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/,/g, ' ')
+    .replace(/^#+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TAG_LENGTH);
+}
+
+function parseTags(raw) {
+  if (Array.isArray(raw)) {
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      const cleaned = normalizeTag(String(item ?? ''));
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+    }
+    return out;
+  }
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  const out = [];
+  const seen = new Set();
+  for (const part of raw.split(',')) {
+    const cleaned = normalizeTag(part);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function serializeTags(tags) {
+  const cleaned = parseTags(tags);
+  if (!cleaned.length) return null;
+  return `,${cleaned.join(',')},`;
+}
+
 function normalizeNote(note) {
   if (!note) return null;
   const content = note.nota ?? '';
-  const eliminada = note.eliminada === true || note.eliminada === 1 || note.eliminada === '1';
+  const eliminada = normalizePinned(note.eliminada);
+  const fijada = normalizePinned(note.fijada);
+  const carpeta = normalizeFolder(note.carpeta);
+  const etiquetas = parseTags(note.etiquetas);
   return {
     ...note,
     eliminada,
+    fijada,
+    carpeta,
+    etiquetas,
+    etiquetasRaw: serializeTags(etiquetas),
     nota: content,
     titulo: (typeof note.titulo === 'string' && note.titulo.trim()) || noteTitleFromBody(content)
   };
+}
+
+function compareNotes(a, b, view = state.view) {
+  if (view === 'active') {
+    const pinDiff = Number(Boolean(b.fijada)) - Number(Boolean(a.fijada));
+    if (pinDiff !== 0) return pinDiff;
+  }
+  const diff = effectiveDate(b) - effectiveDate(a);
+  if (diff !== 0) return diff;
+  return Number(b.id) - Number(a.id);
 }
 
 function displayNoteTitle(note) {
@@ -516,8 +610,8 @@ function displayNoteTitle(note) {
 
 function buildNotesQuery({ page = 1, search = '', view = state.view } = {}) {
   const query = new URLSearchParams({
-    fields: 'id,titulo,date_updated,eliminada',
-    sort: '-date_updated,-date_created',
+    fields: 'id,titulo,date_updated,eliminada,fijada,carpeta,etiquetas',
+    sort: view === 'trash' ? '-date_updated,-date_created' : '-fijada,-date_updated,-date_created',
     limit: String(MAX_PAGE_SIZE),
     page: String(page),
     'filter[eliminada][_eq]': view === 'trash' ? 'true' : 'false'
@@ -527,6 +621,8 @@ function buildNotesQuery({ page = 1, search = '', view = state.view } = {}) {
   if (normalizedSearch) {
     query.set('filter[_or][0][titulo][_icontains]', normalizedSearch);
     query.set('filter[_or][1][nota][_icontains]', normalizedSearch);
+    query.set('filter[_or][2][carpeta][_icontains]', normalizedSearch);
+    query.set('filter[_or][3][etiquetas][_icontains]', normalizedSearch);
   }
 
   return query;
@@ -625,18 +721,196 @@ function updateNotesAfterRemoval(noteId) {
 }
 
 function sortedNoteSummaries() {
-  return [...state.notes].sort((a, b) => {
-    const diff = effectiveDate(b) - effectiveDate(a);
-    if (diff !== 0) return diff;
-    return Number(b.id) - Number(a.id);
+  return [...state.notes].sort((a, b) => compareNotes(a, b, state.view));
+}
+
+function hasActiveOrgFilters() {
+  return (
+    state.view === 'active' &&
+    (state.pinnedOnly || Boolean(state.activeFolder) || Boolean(state.activeTag))
+  );
+}
+
+function collectFolderStats(notes = state.notes) {
+  const counts = new Map();
+  let withoutFolder = 0;
+  for (const note of notes) {
+    if (note.carpeta) {
+      counts.set(note.carpeta, (counts.get(note.carpeta) || 0) + 1);
+    } else {
+      withoutFolder += 1;
+    }
+  }
+  const folders = Array.from(counts.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0], 'es', { sensitivity: 'base' })
+  );
+  return { folders, withoutFolder };
+}
+
+function collectTagStats(notes = state.notes) {
+  const map = new Map();
+  for (const note of notes) {
+    for (const tag of note.etiquetas || []) {
+      const key = tag.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { key, label: tag, count: 1 });
+      }
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label, 'es', { sensitivity: 'base' })
+  );
+}
+
+function getFilteredNotes() {
+  if (state.view === 'trash') {
+    return state.notes;
+  }
+  return state.notes.filter((note) => {
+    if (state.pinnedOnly && !note.fijada) return false;
+    if (state.activeFolder === '__none__' && note.carpeta) return false;
+    if (state.activeFolder && state.activeFolder !== '__none__' && note.carpeta !== state.activeFolder) {
+      return false;
+    }
+    if (
+      state.activeTag &&
+      !(note.etiquetas || []).some((tag) => tag.toLowerCase() === state.activeTag)
+    ) {
+      return false;
+    }
+    return true;
   });
 }
 
+function clearSidebarFilters() {
+  state.pinnedOnly = false;
+  state.activeFolder = '';
+  state.activeTag = '';
+  renderNotesList();
+}
+
+function renderSidebarFilters() {
+  if (!els.sidebarFilters) return;
+  const isTrash = state.view === 'trash';
+  els.sidebarFilters.classList.toggle('hidden', isTrash);
+  if (isTrash) return;
+
+  const { folders, withoutFolder } = collectFolderStats();
+  if (els.folderFilter) {
+    const previousValue = state.activeFolder;
+    els.folderFilter.innerHTML = '';
+
+    const allOption = document.createElement('option');
+    allOption.value = '';
+    allOption.textContent = `Todas las carpetas (${state.notes.length})`;
+    els.folderFilter.appendChild(allOption);
+
+    let hasSelected = previousValue === '';
+    for (const [folder, count] of folders) {
+      const opt = document.createElement('option');
+      opt.value = folder;
+      opt.textContent = `${folder} (${count})`;
+      els.folderFilter.appendChild(opt);
+      if (folder === previousValue) hasSelected = true;
+    }
+
+    if (withoutFolder > 0 || previousValue === '__none__') {
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '__none__';
+      noneOpt.textContent = `Sin carpeta (${withoutFolder})`;
+      els.folderFilter.appendChild(noneOpt);
+      if (previousValue === '__none__') hasSelected = true;
+    }
+
+    if (!hasSelected && previousValue && previousValue !== '__none__') {
+      const staleOpt = document.createElement('option');
+      staleOpt.value = previousValue;
+      staleOpt.textContent = `${previousValue} (0)`;
+      els.folderFilter.appendChild(staleOpt);
+    }
+
+    els.folderFilter.value = previousValue;
+  }
+
+  if (els.filterPinned) {
+    els.filterPinned.classList.toggle('active', state.pinnedOnly);
+    els.filterPinned.setAttribute('aria-pressed', String(state.pinnedOnly));
+  }
+
+  if (els.tagFilterStrip) {
+    const tags = collectTagStats();
+    const shouldShow = tags.length > 0 || Boolean(state.activeTag);
+    els.tagFilterStrip.classList.toggle('hidden', !shouldShow);
+    els.tagFilterStrip.innerHTML = '';
+    if (shouldShow) {
+      const fragment = document.createDocumentFragment();
+      let foundActive = !state.activeTag;
+      for (const tag of tags) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        const isActive = tag.key === state.activeTag;
+        if (isActive) foundActive = true;
+        chip.className = `tag-filter-chip${isActive ? ' active' : ''}`;
+        chip.dataset.tag = tag.key;
+        chip.setAttribute('aria-pressed', String(isActive));
+        chip.textContent = `#${tag.label}`;
+        fragment.appendChild(chip);
+      }
+      if (!foundActive && state.activeTag) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'tag-filter-chip active';
+        chip.dataset.tag = state.activeTag;
+        chip.setAttribute('aria-pressed', 'true');
+        chip.textContent = `#${state.activeTag}`;
+        fragment.appendChild(chip);
+      }
+      els.tagFilterStrip.appendChild(fragment);
+    }
+  }
+}
+
+function renderSuggestions() {
+  if (els.folderSuggestions) {
+    const { folders } = collectFolderStats();
+    els.folderSuggestions.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    for (const [folder] of folders) {
+      const opt = document.createElement('option');
+      opt.value = folder;
+      fragment.appendChild(opt);
+    }
+    els.folderSuggestions.appendChild(fragment);
+  }
+
+  if (els.tagSuggestions) {
+    const note = selectedNote();
+    const currentKeys = new Set((note?.etiquetas || []).map((t) => t.toLowerCase()));
+    const tags = collectTagStats();
+    els.tagSuggestions.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    for (const tag of tags) {
+      if (currentKeys.has(tag.key)) continue;
+      const opt = document.createElement('option');
+      opt.value = tag.label;
+      fragment.appendChild(opt);
+    }
+    els.tagSuggestions.appendChild(fragment);
+  }
+}
+
 function renderNotesList() {
-  const items = state.notes;
+  renderSidebarFilters();
+  renderSuggestions();
+
+  const items = getFilteredNotes();
   const scrollTop = els.noteList.scrollTop;
   const loading = state.loadingNotes;
   const isTrash = state.view === 'trash';
+  const filtered = hasActiveOrgFilters();
   const loadingLabel = state.searchQuery.trim()
     ? 'Buscando...'
     : isTrash
@@ -644,13 +918,15 @@ function renderNotesList() {
       : 'Cargando notas...';
   els.notesCount.textContent = isTrash
     ? `${items.length} en papelera`
-    : `${items.length} nota${items.length === 1 ? '' : 's'}`;
+    : filtered
+      ? `${items.length} de ${state.notes.length} notas`
+      : `${items.length} nota${items.length === 1 ? '' : 's'}`;
   els.notesCount.classList.toggle('is-loading', loading);
   els.noteList.classList.toggle('is-loading', loading);
   els.noteList.setAttribute('aria-busy', String(loading));
   els.noteList.dataset.loadingLabel = loading ? loadingLabel : '';
 
-  if (loading && !items.length) {
+  if (loading && !state.notes.length) {
     els.noteList.innerHTML = '';
     const fragment = document.createDocumentFragment();
     for (let index = 0; index < 5; index += 1) {
@@ -676,7 +952,7 @@ function renderNotesList() {
     return;
   }
 
-  if (loading && items.length) {
+  if (loading && state.notes.length) {
     return;
   }
 
@@ -685,14 +961,26 @@ function renderNotesList() {
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'note-list-empty';
+    const msg = document.createElement('p');
     if (isTrash) {
-      empty.textContent = state.searchQuery.trim()
+      msg.textContent = state.searchQuery.trim()
         ? 'No hay coincidencias en la papelera.'
         : 'La papelera está vacía.';
+      empty.appendChild(msg);
+    } else if (filtered) {
+      msg.textContent = 'No hay notas con este filtro.';
+      empty.appendChild(msg);
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'note-list-empty-btn';
+      resetBtn.textContent = 'Limpiar filtros';
+      resetBtn.addEventListener('click', clearSidebarFilters);
+      empty.appendChild(resetBtn);
     } else {
-      empty.textContent = state.searchQuery.trim()
+      msg.textContent = state.searchQuery.trim()
         ? 'No hay coincidencias para esa búsqueda.'
         : 'Todavía no hay notas.';
+      empty.appendChild(msg);
     }
     els.noteList.appendChild(empty);
     return;
@@ -709,9 +997,36 @@ function renderNotesList() {
       button.setAttribute('aria-current', 'true');
     }
 
+    const topRow = document.createElement('div');
+    topRow.className = 'note-item-top';
+
     const title = document.createElement('div');
     title.className = 'note-title';
     title.textContent = displayNoteTitle(note);
+    topRow.appendChild(title);
+
+    if (note.fijada && !isTrash) {
+      const pinIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      pinIcon.setAttribute('class', 'note-pin-icon');
+      pinIcon.setAttribute('width', '13');
+      pinIcon.setAttribute('height', '13');
+      pinIcon.setAttribute('viewBox', '0 0 24 24');
+      pinIcon.setAttribute('fill', 'none');
+      pinIcon.setAttribute('stroke', 'currentColor');
+      pinIcon.setAttribute('stroke-width', '2');
+      pinIcon.setAttribute('stroke-linecap', 'round');
+      pinIcon.setAttribute('stroke-linejoin', 'round');
+      pinIcon.setAttribute('aria-label', 'Fijada');
+      const p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p1.setAttribute('d', 'M12 17v5');
+      const p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p2.setAttribute(
+        'd',
+        'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'
+      );
+      pinIcon.append(p1, p2);
+      topRow.appendChild(pinIcon);
+    }
 
     const metaRow = document.createElement('div');
     metaRow.className = 'note-meta-row';
@@ -719,9 +1034,37 @@ function renderNotesList() {
     const date = document.createElement('span');
     date.className = 'note-date';
     date.textContent = formatListDate(note.date_updated || note.date_created);
-
     metaRow.appendChild(date);
-    button.append(title, metaRow);
+
+    if (note.carpeta) {
+      const folderBadge = document.createElement('span');
+      folderBadge.className = 'note-folder-badge';
+      folderBadge.textContent = note.carpeta;
+      folderBadge.title = note.carpeta;
+      metaRow.appendChild(folderBadge);
+    }
+
+    button.append(topRow, metaRow);
+
+    if (note.etiquetas?.length) {
+      const tagsRow = document.createElement('div');
+      tagsRow.className = 'note-tags-row';
+      const visibleTags = note.etiquetas.slice(0, 3);
+      for (const tag of visibleTags) {
+        const chip = document.createElement('span');
+        chip.className = 'note-tag-chip';
+        chip.textContent = `#${tag}`;
+        tagsRow.appendChild(chip);
+      }
+      if (note.etiquetas.length > 3) {
+        const extra = document.createElement('span');
+        extra.className = 'note-tag-chip';
+        extra.textContent = `+${note.etiquetas.length - 3}`;
+        tagsRow.appendChild(extra);
+      }
+      button.appendChild(tagsRow);
+    }
+
     fragment.appendChild(button);
   }
 
@@ -743,11 +1086,75 @@ function syncSelectedNotePreview() {
   }
 }
 
+function renderNoteOrgBar(note, isTrash) {
+  if (!els.noteOrgBar) return;
+  const hasNote = Boolean(note);
+  const hasFolder = Boolean(note?.carpeta);
+  const tags = note?.etiquetas || [];
+  const hasTags = tags.length > 0;
+  const showBar = hasNote && (!isTrash || hasFolder || hasTags);
+  els.noteOrgBar.classList.toggle('hidden', !showBar);
+  if (!showBar) return;
+
+  const folderSection = els.noteOrgBar.querySelector('.org-folder');
+  const tagsSection = els.noteOrgBar.querySelector('.org-tags');
+  const divider = els.noteOrgBar.querySelector('.org-divider');
+
+  const showFolder = !isTrash || hasFolder;
+  const showTags = !isTrash || hasTags;
+
+  folderSection?.classList.toggle('hidden', !showFolder);
+  tagsSection?.classList.toggle('hidden', !showTags);
+  divider?.classList.toggle('hidden', !(showFolder && showTags));
+
+  if (els.noteFolderInput) {
+    els.noteFolderInput.readOnly = isTrash;
+    if (document.activeElement !== els.noteFolderInput) {
+      els.noteFolderInput.value = note.carpeta || '';
+    }
+  }
+  if (els.clearNoteFolder) {
+    els.clearNoteFolder.classList.toggle('hidden', isTrash || !hasFolder);
+  }
+
+  if (els.noteTagsList) {
+    els.noteTagsList.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    for (const tag of tags) {
+      const pill = document.createElement('span');
+      pill.className = `org-tag-pill${isTrash ? ' org-tag-pill--readonly' : ''}`;
+      const label = document.createElement('span');
+      label.textContent = `#${tag}`;
+      pill.appendChild(label);
+
+      if (!isTrash) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'org-tag-remove';
+        removeBtn.dataset.tag = tag;
+        removeBtn.setAttribute('aria-label', `Quitar etiqueta ${tag}`);
+        removeBtn.title = `Quitar #${tag}`;
+        removeBtn.innerHTML =
+          '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+        pill.appendChild(removeBtn);
+      }
+
+      fragment.appendChild(pill);
+    }
+    els.noteTagsList.appendChild(fragment);
+  }
+
+  if (els.noteTagInput) {
+    els.noteTagInput.classList.toggle('hidden', isTrash);
+  }
+}
+
 function renderEditor() {
   const note = selectedNote();
   const hasNote = Boolean(note);
   const isTrash = state.view === 'trash';
   const isRestoring = hasNote && state.restoringIds.has(note.id);
+  const isPinned = Boolean(note?.fijada);
 
   if (hasNote) {
     syncSelectedNotePreview();
@@ -782,6 +1189,16 @@ function renderEditor() {
   els.trashBanner?.classList.toggle('hidden', !(isTrash && hasNote));
   els.editor.readOnly = isTrash;
 
+  if (els.pinNote) {
+    els.pinNote.classList.toggle('hidden', isTrash);
+    els.pinNote.disabled = !hasNote || isTrash || state.metaSavingByNote.has(note?.id);
+    els.pinNote.classList.toggle('is-pinned', hasNote && isPinned);
+    els.pinNote.setAttribute('aria-pressed', String(hasNote && isPinned));
+    const pinLabel = isPinned ? 'Desfijar nota' : 'Fijar nota';
+    els.pinNote.setAttribute('aria-label', pinLabel);
+    els.pinNote.setAttribute('title', pinLabel);
+  }
+
   els.deleteNote.classList.toggle('hidden', isTrash);
   els.deleteNote.disabled = !hasNote || isTrash;
 
@@ -792,6 +1209,8 @@ function renderEditor() {
   if (els.restoreBannerBtn) {
     els.restoreBannerBtn.disabled = !hasNote || !isTrash || isRestoring;
   }
+
+  renderNoteOrgBar(note, isTrash);
 
   if (hasNote && els.editor.value !== state.draft) {
     els.editor.value = state.draft;
@@ -892,14 +1311,26 @@ async function createNote() {
 
   try {
     const now = nowSqlDateTime();
+    const payload = {
+      nota: '',
+      titulo: storedNoteTitleFromBody('Sin contenido'),
+      fijada: false,
+      date_created: now,
+      date_updated: now
+    };
+    if (state.activeFolder && state.activeFolder !== '__none__') {
+      payload.carpeta = state.activeFolder;
+    }
+    if (state.activeTag) {
+      const existingTag = collectTagStats().find((t) => t.key === state.activeTag);
+      payload.etiquetas = serializeTags([existingTag ? existingTag.label : state.activeTag]);
+    }
+    if (state.pinnedOnly) {
+      state.pinnedOnly = false;
+    }
     const response = await apiRequest(`/items/${COLLECTION}`, {
       method: 'POST',
-      body: JSON.stringify({
-        nota: '',
-        titulo: storedNoteTitleFromBody('Sin contenido'),
-        date_created: now,
-        date_updated: now
-      })
+      body: JSON.stringify(payload)
     });
 
     const note = normalizeNote(response.data);
@@ -1045,15 +1476,110 @@ function upsertNote(saved) {
   } else {
     state.notes.splice(existingIndex, 1, saved);
   }
-  state.notes = [...state.notes].sort((a, b) => {
-    const diff = effectiveDate(b) - effectiveDate(a);
-    if (diff !== 0) return diff;
-    return Number(b.id) - Number(a.id);
-  });
+  state.notes = [...state.notes].sort((a, b) => compareNotes(a, b, state.view));
 
   if (state.currentNote?.id === saved.id) {
     state.currentNote = saved;
   }
+}
+
+async function patchNoteMeta(noteId, patch, { statusLabel = '' } = {}) {
+  if (!noteId || state.view !== 'active') return false;
+  const existing =
+    state.currentNote?.id === noteId
+      ? state.currentNote
+      : state.notes.find((item) => item.id === noteId);
+  if (!existing) return false;
+
+  state.metaSavingByNote.add(noteId);
+  renderEditor();
+
+  try {
+    const response = await apiRequest(`/items/${COLLECTION}/${noteId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    });
+
+    const updated = response?.data
+      ? normalizeNote({ ...existing, ...response.data })
+      : normalizeNote({ ...existing, ...patch });
+
+    if (!state.removedNoteIds.has(noteId)) {
+      upsertNote(updated);
+      if (state.selectedId === noteId && statusLabel && state.draft === state.lastSavedDraft) {
+        setStatus(statusLabel, 'success');
+      }
+    }
+    return true;
+  } catch (error) {
+    console.error(error);
+    showToast({
+      message: error.message || 'No se pudieron guardar los cambios de organización',
+      tone: 'error',
+      duration: 6000
+    });
+    return false;
+  } finally {
+    state.metaSavingByNote.delete(noteId);
+    render();
+  }
+}
+
+function togglePinCurrentNote() {
+  if (state.view !== 'active') return;
+  const note = selectedNote();
+  if (!note || state.metaSavingByNote.has(note.id)) return;
+  const nextPinned = !note.fijada;
+  patchNoteMeta(note.id, { fijada: nextPinned }, { statusLabel: nextPinned ? 'Nota fijada' : 'Nota desfijada' });
+}
+
+function commitFolderChange(rawValue) {
+  if (state.view !== 'active') return;
+  const note = selectedNote();
+  if (!note || state.metaSavingByNote.has(note.id)) return;
+  const nextFolder = normalizeFolder(rawValue);
+  if (nextFolder === (note.carpeta || null)) {
+    if (els.noteFolderInput) els.noteFolderInput.value = note.carpeta || '';
+    return;
+  }
+  patchNoteMeta(note.id, { carpeta: nextFolder }, { statusLabel: nextFolder ? 'Carpeta actualizada' : 'Carpeta quitada' });
+}
+
+function addTagToCurrentNote(rawValue) {
+  if (state.view !== 'active') return;
+  const note = selectedNote();
+  if (!note) return;
+  const cleaned = normalizeTag(rawValue);
+  if (els.noteTagInput) els.noteTagInput.value = '';
+  if (!cleaned) return;
+
+  const currentTags = note.etiquetas || [];
+  if (currentTags.some((t) => t.toLowerCase() === cleaned.toLowerCase())) {
+    return;
+  }
+
+  const nextTags = [...currentTags, cleaned];
+  const serialized = serializeTags(nextTags);
+  if (serialized && serialized.length > MAX_TAGS_COLUMN_LENGTH) {
+    showToast({
+      message: 'Has alcanzado el límite máximo de etiquetas para esta nota',
+      tone: 'warm',
+      duration: 4500
+    });
+    return;
+  }
+
+  patchNoteMeta(note.id, { etiquetas: serialized }, { statusLabel: 'Etiqueta añadida' });
+}
+
+function removeTagFromCurrentNote(tagToRemove) {
+  if (state.view !== 'active') return;
+  const note = selectedNote();
+  if (!note || !tagToRemove) return;
+  const targetKey = tagToRemove.toLowerCase();
+  const nextTags = (note.etiquetas || []).filter((t) => t.toLowerCase() !== targetKey);
+  if (nextTags.length === (note.etiquetas || []).length) return;
+  patchNoteMeta(note.id, { etiquetas: serializeTags(nextTags) }, { statusLabel: 'Etiqueta quitada' });
 }
 
 async function selectNote(id, options = {}) {
@@ -1128,6 +1654,9 @@ async function switchView(nextView, { selectFirst = true } = {}) {
   }
 
   state.view = target;
+  state.pinnedOnly = false;
+  state.activeFolder = '';
+  state.activeTag = '';
   state.selectedId = null;
   state.currentNote = null;
   state.draft = '';
@@ -1472,6 +2001,68 @@ function wireEvents() {
   });
   els.tabTrash?.addEventListener('click', () => {
     switchView('trash');
+  });
+  els.folderFilter?.addEventListener('change', () => {
+    state.activeFolder = els.folderFilter.value;
+    renderNotesList();
+  });
+  els.filterPinned?.addEventListener('click', () => {
+    state.pinnedOnly = !state.pinnedOnly;
+    renderNotesList();
+  });
+  els.tagFilterStrip?.addEventListener('click', (event) => {
+    const chip = event.target.closest('.tag-filter-chip');
+    if (!chip || !chip.dataset.tag) return;
+    const clicked = chip.dataset.tag;
+    state.activeTag = state.activeTag === clicked ? '' : clicked;
+    renderNotesList();
+  });
+  els.pinNote?.addEventListener('click', togglePinCurrentNote);
+  els.noteFolderInput?.addEventListener('change', () => {
+    commitFolderChange(els.noteFolderInput.value);
+  });
+  els.noteFolderInput?.addEventListener('blur', () => {
+    commitFolderChange(els.noteFolderInput.value);
+  });
+  els.noteFolderInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      els.noteFolderInput.blur();
+    } else if (event.key === 'Escape') {
+      const note = selectedNote();
+      els.noteFolderInput.value = note?.carpeta || '';
+      els.noteFolderInput.blur();
+    }
+  });
+  els.clearNoteFolder?.addEventListener('click', () => {
+    commitFolderChange('');
+  });
+  els.noteTagInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ',') {
+      event.preventDefault();
+      addTagToCurrentNote(els.noteTagInput.value);
+    } else if (event.key === 'Backspace' && !els.noteTagInput.value) {
+      const note = selectedNote();
+      const tags = note?.etiquetas || [];
+      if (tags.length) {
+        removeTagFromCurrentNote(tags[tags.length - 1]);
+      }
+    }
+  });
+  els.noteTagInput?.addEventListener('change', () => {
+    if (els.noteTagInput.value.trim()) {
+      addTagToCurrentNote(els.noteTagInput.value);
+    }
+  });
+  els.noteTagInput?.addEventListener('blur', () => {
+    if (els.noteTagInput.value.trim()) {
+      addTagToCurrentNote(els.noteTagInput.value);
+    }
+  });
+  els.noteTagsList?.addEventListener('click', (event) => {
+    const removeBtn = event.target.closest('.org-tag-remove');
+    if (!removeBtn || !removeBtn.dataset.tag) return;
+    removeTagFromCurrentNote(removeBtn.dataset.tag);
   });
   els.noteList.addEventListener('click', (event) => {
     const item = event.target.closest('.note-item');
