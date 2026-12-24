@@ -175,6 +175,31 @@
             </button>
           </div>
 
+          <label class="search">
+            <span class="sr-only">Buscar en notas</span>
+            <span class="search-wrap">
+              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input id="search" type="search" placeholder="Buscar en todas las notas..." />
+              <button
+                type="button"
+                class="search-clear hidden"
+                id="clear-search"
+                aria-label="Limpiar búsqueda"
+                title="Limpiar búsqueda"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </span>
+          </label>
+
+          <div class="note-list" id="note-list" aria-label="Listado de notas"></div>
+
           <div class="view-tabs" role="tablist" aria-label="Vista de notas">
             <button
               type="button"
@@ -206,31 +231,6 @@
               <span>Papelera</span>
             </button>
           </div>
-
-          <label class="search">
-            <span class="sr-only">Buscar en notas</span>
-            <span class="search-wrap">
-              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input id="search" type="search" placeholder="Buscar en todas las notas..." />
-              <button
-                type="button"
-                class="search-clear hidden"
-                id="clear-search"
-                aria-label="Limpiar búsqueda"
-                title="Limpiar búsqueda"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </button>
-            </span>
-          </label>
-
-          <div class="note-list" id="note-list" aria-label="Listado de notas"></div>
         </aside>
 
         <section class="editor-pane">

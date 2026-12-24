@@ -655,7 +655,7 @@ input[type="search"]::-webkit-search-results-decoration {
 
 .sidebar {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 12px;
   padding: 16px 14px 12px;
   background: var(--bg-sidebar);
@@ -811,7 +811,7 @@ input[type="search"]::-webkit-search-results-decoration {
   overflow-y: auto;
   overflow-x: hidden;
   margin: 0 -2px;
-  padding: 2px 2px 8px;
+  padding: 2px 2px 4px;
   display: flex;
   flex-direction: column;
   gap: 3px;
